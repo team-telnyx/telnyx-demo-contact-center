@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Toast } from '../../components/UiKit';
 import ReactFlow, {
   addEdge,
   useNodesState,
@@ -12,6 +14,18 @@ import ReactFlow, {
   Panel,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
+import {
+  ZoomIn,
+  ZoomOut,
+  Maximize,
+  Map,
+  EyeOff,
+  AlertCircle,
+  AlertTriangle,
+  X,
+  Workflow,
+  Plus,
+} from 'lucide-react';
 import { nodeTypes, NODE_PALETTE, createNode } from './nodeTypes';
 import {
   useGetIvrFlowsQuery,
@@ -42,6 +56,62 @@ const CATEGORY_COLORS = {
 let idCounter = 100;
 function getId() { return `node_${idCounter++}`; }
 
+// ── Relative time helper ──
+function relativeTime(dateStr) {
+  if (!dateStr) return '';
+  const date = new Date(dateStr);
+  const now = new Date();
+  const diffMs = now - date;
+  const diffSec = Math.floor(diffMs / 1000);
+  const diffMin = Math.floor(diffSec / 60);
+  const diffHr = Math.floor(diffMin / 60);
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffSec < 60) return 'just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return date.toLocaleDateString();
+}
+
+// ── Node count from flowData ──
+function getNodeCount(flow) {
+  try {
+    const fd = typeof flow.flowData === 'string' ? JSON.parse(flow.flowData) : flow.flowData;
+    return fd?.nodes?.length || 0;
+  } catch { return 0; }
+}
+
+// ── Node types that have NO output handles (end nodes) ──
+const END_NODE_TYPES = ['reject', 'hangup'];
+
+// ── Validation ──
+function validateFlow({ nodes, edges, flowName, isPublish }) {
+  const errors = [];
+  const warnings = [];
+
+  // Must have at least one node
+  if (nodes.length === 0) {
+    errors.push('Flow must have at least one node');
+  }
+
+  // Flow name check
+  if (isPublish && (!flowName || flowName.trim() === '' || flowName === 'Untitled Flow')) {
+    errors.push('Flow must have a name before publishing');
+  }
+
+  // Orphan nodes: nodes with output handles but no outgoing edges
+  if (nodes.length > 0) {
+    const sourcesWithEdges = new Set(edges.map((e) => e.source));
+    nodes.forEach((node) => {
+      if (!END_NODE_TYPES.includes(node.type) && !sourcesWithEdges.has(node.id)) {
+        warnings.push(`"${node.data?.label || node.type}" has no outgoing connection`);
+      }
+    });
+  }
+
+  return { errors, warnings };
+}
+
 export default function IVRBuilderPage() {
   const router = useRouter();
   const reactFlowWrapper = useRef(null);
@@ -64,7 +134,29 @@ export default function IVRBuilderPage() {
   const [, setFlowPublishedAt] = useState(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showFlowList, setShowFlowList] = useState(true);
-  const [msg, setMsg] = useState({ type: '', text: '' });
+  const [toasts, setToasts] = useState([]);
+
+  const addToast = useCallback((type, text) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, type, message: text }]);
+  }, []);
+
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Replace setMsg — now shows toasts instead of inline text
+  const setMsg = useCallback(({ type, text }) => {
+    if (text) addToast(type === 'error' ? 'error' : 'success', text);
+  }, [addToast]);
+
+  // Validation state
+  const [validationResults, setValidationResults] = useState({ errors: [], warnings: [] });
+  const [showValidation, setShowValidation] = useState(false);
+
+  // Editor UI state
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [showMiniMap, setShowMiniMap] = useState(true);
 
   // API hooks
   const { data: flows = [], isLoading: flowsLoading, refetch: refetchFlows } = useGetIvrFlowsQuery(undefined, {
@@ -122,9 +214,19 @@ export default function IVRBuilderPage() {
     setSelectedNode(null);
   }, [setNodes, setEdges]);
 
-  // ── Save flow ──
+  // ── Save flow (with validation) ──
   const handleSave = async () => {
     setMsg({ type: '', text: '' });
+    const { errors, warnings } = validateFlow({ nodes, edges, flowName, isPublish: false });
+    setValidationResults({ errors, warnings });
+    setShowValidation(errors.length > 0 || warnings.length > 0);
+
+    // Block save on errors
+    if (errors.length > 0) {
+      setMsg({ type: 'error', text: 'Fix validation errors before saving' });
+      return;
+    }
+
     const flowData = { nodes, edges };
     try {
       if (currentFlowId) {
@@ -138,6 +240,8 @@ export default function IVRBuilderPage() {
         setHasUnsavedChanges(false);
         setMsg({ type: 'success', text: 'Flow created' });
       }
+      // Auto-dismiss validation after successful save
+      if (warnings.length === 0) setShowValidation(false);
     } catch (err) {
       setMsg({ type: 'error', text: err?.data?.error || 'Failed to save' });
     }
@@ -214,6 +318,17 @@ export default function IVRBuilderPage() {
   const handlePublish = async () => {
     const targetId = publishTargetId || currentFlowId;
     if (!publishNumber || !targetId) return;
+
+    // Validate before publish (stricter: checks flow name too)
+    const { errors, warnings } = validateFlow({ nodes, edges, flowName, isPublish: true });
+    setValidationResults({ errors, warnings });
+    setShowValidation(errors.length > 0 || warnings.length > 0);
+    if (errors.length > 0) {
+      setShowPublishModal(false);
+      setMsg({ type: 'error', text: 'Fix validation errors before publishing' });
+      return;
+    }
+
     try {
       // Save draft first if this is the currently edited flow with unsaved changes
       if (targetId === currentFlowId && hasUnsavedChanges) {
@@ -274,21 +389,33 @@ export default function IVRBuilderPage() {
             <div className="h-6 w-6 animate-spin rounded-full border-2 border-telnyx-green border-t-transparent" />
           </div>
         ) : flows.length === 0 ? (
-          <div className="rounded-card border border-gray-200 bg-white p-12 text-center shadow-sm">
-            <svg className="mx-auto mb-3 h-12 w-12 text-gray-200" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6z" />
-            </svg>
-            <p className="text-gray-500">No IVR flows yet. Create your first one!</p>
+          <div className="rounded-card border border-gray-200 bg-white p-16 text-center shadow-sm dark:bg-gray-900 dark:border-gray-700">
+            <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-2xl bg-gradient-to-br from-telnyx-green/10 to-telnyx-green/5">
+              <Workflow className="h-10 w-10 text-telnyx-green/40" />
+            </div>
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">No IVR flows yet</h3>
+            <p className="mt-1 text-sm text-gray-400 dark:text-gray-500">Create your first IVR flow to get started.</p>
+            <button
+              onClick={handleNewFlow}
+              className="mt-5 inline-flex items-center gap-1.5 rounded-btn bg-telnyx-green px-4 py-2 text-sm font-medium text-white hover:bg-telnyx-green/90 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              New Flow
+            </button>
           </div>
         ) : (
           <div className="space-y-3">
             {flows.map((flow) => (
               <div
                 key={flow.id}
-                className={`rounded-card border-2 bg-white shadow-sm hover-lift ${
-                  flow.active ? 'border-telnyx-green' : 'border-gray-200'
+                className={`group rounded-card border-2 bg-white shadow-sm transition-all duration-200 hover:shadow-md hover:border-transparent hover:bg-gradient-to-r hover:from-white hover:via-white hover:to-white dark:bg-gray-900 dark:hover:from-gray-900 dark:hover:via-gray-900 dark:hover:to-gray-900 relative ${
+                  flow.active
+                    ? 'border-telnyx-green hover:ring-2 hover:ring-telnyx-green/30'
+                    : 'border-gray-200 hover:ring-2 hover:ring-gray-300/30'
                 }`}
               >
+                {/* Gradient border effect on hover */}
+                <div className="pointer-events-none absolute inset-0 rounded-card bg-gradient-to-r from-telnyx-green/20 via-blue-400/10 to-purple-400/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 -z-10 blur-[2px]" />
                 {/* Status bar */}
                 {flow.active && (
                   <div className={`flex items-center justify-between rounded-t-[14px] px-4 py-2 ${flow.hasDraft ? 'bg-yellow-500' : 'bg-telnyx-green'}`}>
@@ -306,7 +433,13 @@ export default function IVRBuilderPage() {
 
                 <div className="flex items-center justify-between px-5 py-4">
                   <div className="flex-1 cursor-pointer" onClick={() => handleLoadFlow(flow)}>
-                    <h3 className="text-sm font-semibold text-gray-900">{flow.name}</h3>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">{flow.name}</h3>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                        <svg className="h-2.5 w-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h7" /></svg>
+                        {getNodeCount(flow)} node{getNodeCount(flow) !== 1 ? 's' : ''}
+                      </span>
+                    </div>
                     {flow.description && <p className="mt-0.5 text-xs text-gray-400">{flow.description}</p>}
                     {flow.active && flow.phoneNumber && (
                       <p className="mt-1 text-[10px] text-telnyx-green font-medium">
@@ -320,9 +453,11 @@ export default function IVRBuilderPage() {
                       </p>
                     )}
                     {!flow.phoneNumber && (
-                      <p className="mt-1 text-[10px] text-gray-300">Not assigned to any number</p>
+                      <p className="mt-1 text-[10px] text-gray-300 dark:text-gray-500">Not assigned to any number</p>
                     )}
-                    <p className="mt-0.5 text-[10px] text-gray-300">Updated {new Date(flow.updatedAt).toLocaleString()}</p>
+                    <p className="mt-0.5 text-[10px] text-gray-300 dark:text-gray-600" title={flow.updatedAt ? new Date(flow.updatedAt).toLocaleString() : ''}>
+                      Updated {relativeTime(flow.updatedAt)}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2">
                     {flow.active ? (
@@ -406,6 +541,17 @@ export default function IVRBuilderPage() {
           </div>
         </div>
       )}
+      {/* Toast notifications */}
+      <AnimatePresence>
+        {toasts.map((t) => (
+          <Toast
+            key={t.id}
+            type={t.type}
+            message={t.message}
+            onClose={() => dismissToast(t.id)}
+          />
+        ))}
+      </AnimatePresence>
       </div>
     );
   }
@@ -455,11 +601,18 @@ export default function IVRBuilderPage() {
             )
           )}
 
-          {msg.text && (
-            <span className={`text-xs ${msg.type === 'error' ? 'text-red-500' : 'text-telnyx-green'}`}>
-              {msg.text}
-            </span>
-          )}
+          {/* Toast notifications */}
+          <AnimatePresence>
+            {toasts.map((t) => (
+              <Toast
+                key={t.id}
+                type={t.type}
+                message={t.message}
+                onClose={() => dismissToast(t.id)}
+                duration={5000}
+              />
+            ))}
+          </AnimatePresence>
 
           {/* Save (always available) */}
           <button
@@ -497,8 +650,14 @@ export default function IVRBuilderPage() {
               return (
                 <button
                   onClick={async () => {
+                    const { errors, warnings } = validateFlow({ nodes, edges, flowName, isPublish: true });
+                    setValidationResults({ errors, warnings });
+                    setShowValidation(errors.length > 0 || warnings.length > 0);
+                    if (errors.length > 0) {
+                      setMsg({ type: 'error', text: 'Fix validation errors before publishing' });
+                      return;
+                    }
                     try {
-                      // Save first if unsaved
                       if (hasUnsavedChanges) {
                         await updateFlow({ id: currentFlowId, name: flowName, description: flowDescription, flowData: { nodes, edges } }).unwrap();
                       }
@@ -524,6 +683,13 @@ export default function IVRBuilderPage() {
               return currentFlowPhone ? (
                 <button
                   onClick={async () => {
+                    const { errors, warnings } = validateFlow({ nodes, edges, flowName, isPublish: true });
+                    setValidationResults({ errors, warnings });
+                    setShowValidation(errors.length > 0 || warnings.length > 0);
+                    if (errors.length > 0) {
+                      setMsg({ type: 'error', text: 'Fix validation errors before publishing' });
+                      return;
+                    }
                     try {
                       if (hasUnsavedChanges) {
                         await updateFlow({ id: currentFlowId, name: flowName, description: flowDescription, flowData: { nodes, edges } }).unwrap();
@@ -556,6 +722,39 @@ export default function IVRBuilderPage() {
           })()}
         </div>
       </div>
+
+      {/* Validation Banner */}
+      <AnimatePresence>
+        {showValidation && (validationResults.errors.length > 0 || validationResults.warnings.length > 0) && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="rounded-card border shadow-sm overflow-hidden"
+          >
+            {validationResults.errors.map((err, i) => (
+              <div key={`e${i}`} className="flex items-center gap-2 bg-red-50 border-b border-red-100 px-4 py-2.5 dark:bg-red-900/20 dark:border-red-800/30">
+                <AlertCircle className="h-4 w-4 text-red-500 flex-shrink-0" />
+                <span className="text-sm text-red-700 dark:text-red-300 flex-1">{err}</span>
+                <button onClick={() => setShowValidation(false)} className="text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+            {validationResults.warnings.map((warn, i) => (
+              <div key={`w${i}`} className="flex items-center gap-2 bg-amber-50 border-b border-amber-100 px-4 py-2.5 dark:bg-amber-900/20 dark:border-amber-800/30">
+                <AlertTriangle className="h-4 w-4 text-amber-500 flex-shrink-0" />
+                <span className="text-sm text-amber-700 dark:text-amber-300 flex-1">{warn}</span>
+                {i === validationResults.warnings.length - 1 && validationResults.errors.length === 0 && (
+                  <button onClick={() => setShowValidation(false)} className="text-amber-400 hover:text-amber-600 dark:text-amber-500 dark:hover:text-amber-300">
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Main editor */}
       <div className="flex flex-1 gap-3 min-h-0">
@@ -613,7 +812,7 @@ export default function IVRBuilderPage() {
         </div>
 
         {/* Center: Canvas */}
-        <div className="flex-1 rounded-card border border-gray-200 bg-white shadow-sm overflow-hidden" ref={reactFlowWrapper}>
+        <div className="flex-1 rounded-card border border-gray-200 bg-white shadow-sm overflow-hidden relative" ref={reactFlowWrapper}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -629,13 +828,73 @@ export default function IVRBuilderPage() {
             fitView
             deleteKeyCode="Delete"
             className="bg-gray-50"
+            onMoveEnd={(_, viewport) => setZoomLevel(viewport?.zoom ?? 1)}
           >
             <Controls className="!rounded-lg !border !border-gray-200 !shadow-md" />
-            <MiniMap nodeStrokeWidth={3} className="!rounded-lg !border !border-gray-200 !shadow-md" maskColor="rgba(0,0,0,0.08)" />
+            {showMiniMap && (
+              <MiniMap nodeStrokeWidth={3} className="!rounded-lg !border !border-gray-200 !shadow-md" maskColor="rgba(0,0,0,0.08)" />
+            )}
             <Background variant="dots" gap={20} size={1} color="#d1d5db" />
-            <Panel position="top-left">
-              <div className="rounded-btn bg-white/90 backdrop-blur px-3 py-1 text-[10px] text-gray-400 border border-gray-200 shadow">
-                Drag nodes from the left. Connect outputs → inputs.
+
+            {/* Empty canvas placeholder */}
+            {nodes.length === 0 && (
+              <Panel position="center">
+                <div className="flex flex-col items-center gap-3 pointer-events-none select-none">
+                  <div className="h-16 w-16 rounded-2xl bg-gray-100 flex items-center justify-center">
+                    <Workflow className="h-8 w-8 text-gray-300" />
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-gray-400">Drag nodes from the left panel to start building</p>
+                    <p className="text-xs text-gray-300 mt-1">Connect outputs to inputs to create your flow</p>
+                  </div>
+                </div>
+              </Panel>
+            )}
+
+            {/* Top-left hint (only when nodes exist) */}
+            {nodes.length > 0 && (
+              <Panel position="top-left">
+                <div className="rounded-btn bg-white/90 backdrop-blur px-3 py-1 text-[10px] text-gray-400 border border-gray-200 shadow">
+                  Drag nodes from the left. Connect outputs → inputs.
+                </div>
+              </Panel>
+            )}
+
+            {/* Bottom-right: Zoom controls & minimap toggle */}
+            <Panel position="bottom-right">
+              <div className="flex items-center gap-1 rounded-btn bg-white/90 backdrop-blur border border-gray-200 shadow px-1.5 py-1">
+                <button
+                  onClick={() => reactFlowInstance?.zoomOut()}
+                  className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
+                  title="Zoom out"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="text-[10px] font-mono text-gray-500 w-10 text-center">
+                  {Math.round(zoomLevel * 100)}%
+                </span>
+                <button
+                  onClick={() => reactFlowInstance?.zoomIn()}
+                  className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
+                  title="Zoom in"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <div className="w-px h-4 bg-gray-200" />
+                <button
+                  onClick={() => reactFlowInstance?.fitView({ padding: 0.15 })}
+                  className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
+                  title="Fit to view"
+                >
+                  <Maximize className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => setShowMiniMap((v) => !v)}
+                  className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
+                  title={showMiniMap ? 'Hide minimap' : 'Show minimap'}
+                >
+                  {showMiniMap ? <EyeOff className="h-3.5 w-3.5" /> : <Map className="h-3.5 w-3.5" />}
+                </button>
               </div>
             </Panel>
           </ReactFlow>

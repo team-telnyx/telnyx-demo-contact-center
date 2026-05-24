@@ -140,6 +140,13 @@ function connectSocket(storeApi, token) {
     if (data && data.username === currentUsername && data.status) {
       storeApi.dispatch(updateAgentStatus(data.status));
     }
+    // Invalidate LiveAgents so the supervisor live wall refetches
+    storeApi.dispatch(api.util.invalidateTags(['LiveAgents']));
+  });
+
+  // Supervisor live wall events
+  socket.on('AGENT_CALL_STATE', () => {
+    storeApi.dispatch(api.util.invalidateTags(['LiveAgents']));
   });
 
   // Admin user management events (real-time updates for admin dashboards)
