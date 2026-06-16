@@ -1,14 +1,83 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useAppSelector, useAppDispatch } from '../../../src/store/hooks';
 import { setProfile } from '../../../src/features/auth/authSlice';
 import { useGetUserDataQuery, useUpdateProfileMutation } from '../../../src/store/api';
+import { LoadingSkeleton } from '../../components/UiKit';
+import { Sun, Moon } from 'lucide-react';
 
+/* ── Reusable Toggle Switch ── */
+function Toggle({ checked, onChange, disabled = false }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-telnyx-green/50 focus:ring-offset-2 dark:focus:ring-offset-gray-800 ${
+        checked ? 'bg-telnyx-green' : 'bg-gray-300 dark:bg-gray-600'
+      } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+    >
+      <span
+        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+          checked ? 'translate-x-5' : 'translate-x-0'
+        }`}
+      />
+    </button>
+  );
+}
+
+/* ── Default notification preferences ── */
+const DEFAULT_NOTIF_PREFS = {
+  email: true,
+  push: true,
+  call: true,
+  sms: false,
+  quietHours: false,
+  quietHoursStart: '22:00',
+  quietHoursEnd: '08:00',
+};
+
+function loadNotifPrefs() {
+  if (typeof window === 'undefined') return DEFAULT_NOTIF_PREFS;
+  try {
+    const raw = localStorage.getItem('notificationPrefs');
+    if (!raw) return DEFAULT_NOTIF_PREFS;
+    return { ...DEFAULT_NOTIF_PREFS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_NOTIF_PREFS;
+  }
+}
+
+function saveNotifPrefs(prefs) {
+  try {
+    localStorage.setItem('notificationPrefs', JSON.stringify(prefs));
+  } catch { /* ignore quota errors */ }
+}
+
+function loadDarkMode() {
+  if (typeof window === 'undefined') return false;
+  const stored = localStorage.getItem('darkMode');
+  if (stored !== null) return stored === 'true';
+  return document.documentElement.classList.contains('dark');
+}
+
+function applyDarkMode(isDark) {
+  if (isDark) {
+    document.documentElement.classList.add('dark');
+  } else {
+    document.documentElement.classList.remove('dark');
+  }
+  localStorage.setItem('darkMode', String(isDark));
+}
+
+/* ── Main Component ── */
 export default function ProfilePage() {
   const dispatch = useAppDispatch();
   const { username, firstName, lastName, avatarUrl } = useAppSelector((s) => s.auth);
-  const { data: userData, refetch } = useGetUserDataQuery(username, { skip: !username });
+  const { data: userData, refetch, isLoading: profileLoading } = useGetUserDataQuery(username, { skip: !username });
   const [updateProfile, { isLoading: isSaving }] = useUpdateProfileMutation();
 
   const [form, setForm] = useState({
@@ -21,6 +90,24 @@ export default function ProfilePage() {
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
   const fileRef = useRef(null);
+
+  // Notification preferences
+  const [notifPrefs, setNotifPrefs] = useState(DEFAULT_NOTIF_PREFS);
+  const [notifSaved, setNotifSaved] = useState('');
+
+  // Dark mode
+  const [darkMode, setDarkMode] = useState(false);
+
+  // Check push notification support
+  const pushAvailable = typeof window !== 'undefined' && 'PushManager' in window;
+
+  // Load preferences on mount
+  useEffect(() => {
+    setNotifPrefs(loadNotifPrefs());
+    const dm = loadDarkMode();
+    setDarkMode(dm);
+    applyDarkMode(dm);
+  }, []);
 
   // Sync form with Redux/fetched data
   useEffect(() => {
@@ -71,16 +158,43 @@ export default function ProfilePage() {
     }
   };
 
+  // Notification preference updater
+  const updateNotifPref = useCallback((key, value) => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      saveNotifPrefs(next);
+      setNotifSaved('Preferences saved');
+      setTimeout(() => setNotifSaved(''), 2000);
+      return next;
+    });
+  }, []);
+
+  // Dark mode toggle handler
+  const handleDarkModeToggle = useCallback(() => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      applyDarkMode(next);
+      return next;
+    });
+  }, []);
+
   const initials = form.firstName && form.lastName ? `${form.firstName[0]}${form.lastName[0]}`.toUpperCase() : 'AG';
 
   return (
     <div className="mx-auto max-w-2xl">
-      <h1 className="mb-6 text-2xl font-bold text-gray-900">Profile Settings</h1>
+      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">Profile Settings</h1>
 
+      {profileLoading ? (
+        <div className="space-y-6">
+          <LoadingSkeleton type="detail" lines={4} />
+          <LoadingSkeleton type="card" lines={3} />
+          <LoadingSkeleton type="card" lines={5} />
+        </div>
+      ) : (
       <div className="space-y-6">
         {/* Avatar Section */}
-        <div className="rounded-card border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-4 text-sm font-semibold text-gray-900 uppercase tracking-wider">Profile Picture</h2>
+        <div className="rounded-card border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+          <h2 className="mb-4 text-sm font-semibold text-gray-900 dark:text-white uppercase tracking-wider">Profile Picture</h2>
           <div className="flex items-center gap-6">
             <div
               className="relative h-24 w-24 flex-shrink-0 cursor-pointer overflow-hidden rounded-full border-4 border-telnyx-green/20 transition-all hover:border-telnyx-green/50"
@@ -103,7 +217,7 @@ export default function ProfilePage() {
             <div>
               <button
                 onClick={() => fileRef.current?.click()}
-                className="rounded-btn bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 transition-colors"
+                className="rounded-btn bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 transition-colors dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
               >
                 Change Picture
               </button>
@@ -114,36 +228,36 @@ export default function ProfilePage() {
         </div>
 
         {/* Name Section */}
-        <div className="rounded-card border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-4 text-sm font-semibold text-gray-900 uppercase tracking-wider">Personal Info</h2>
+        <div className="rounded-card border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+          <h2 className="mb-4 text-sm font-semibold text-gray-900 dark:text-white uppercase tracking-wider">Personal Info</h2>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="mb-1 block text-xs font-medium text-gray-500">First Name</label>
+              <label className="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">First Name</label>
               <input
                 type="text"
                 value={form.firstName}
                 onChange={(e) => setForm({ ...form, firstName: e.target.value })}
-                className="w-full rounded-btn border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green"
+                className="w-full rounded-btn border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green dark:border-gray-600 dark:bg-gray-700 dark:text-white"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-gray-500">Last Name</label>
+              <label className="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">Last Name</label>
               <input
                 type="text"
                 value={form.lastName}
                 onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-                className="w-full rounded-btn border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green"
+                className="w-full rounded-btn border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green dark:border-gray-600 dark:bg-gray-700 dark:text-white"
               />
             </div>
           </div>
           <div className="mt-4">
-            <label className="mb-1 block text-xs font-medium text-gray-500">Assigned Queue</label>
+            <label className="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">Assigned Queue</label>
             <input
               type="text"
               value={form.assignedQueue}
               onChange={(e) => setForm({ ...form, assignedQueue: e.target.value })}
               placeholder="General_Queue"
-              className="w-full rounded-btn border border-gray-300 px-3 py-2 text-sm font-mono text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green"
+              className="w-full rounded-btn border border-gray-300 bg-white px-3 py-2 text-sm font-mono text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green dark:border-gray-600 dark:bg-gray-700 dark:text-white"
             />
             <p className="mt-1 text-[10px] text-gray-400">Queue this agent listens on for auto-routing (e.g. General_Queue, Sales_Queue, Support_Queue)</p>
           </div>
@@ -171,9 +285,119 @@ export default function ProfilePage() {
           </div>
         </div>
 
+        {/* Notification Preferences */}
+        <div className="rounded-card border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-900 dark:text-white uppercase tracking-wider">Notification Preferences</h2>
+            {notifSaved && (
+              <span className="text-xs font-medium text-telnyx-green transition-opacity">{notifSaved}</span>
+            )}
+          </div>
+          <p className="mb-4 text-xs text-gray-400">Choose how you want to be notified about activity.</p>
+          <div className="space-y-4">
+            {/* Email */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">Email Notifications</p>
+                <p className="text-xs text-gray-400">Receive updates via email</p>
+              </div>
+              <Toggle checked={notifPrefs.email} onChange={(v) => updateNotifPref('email', v)} />
+            </div>
+
+            {/* Push */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">Push Notifications</p>
+                <p className="text-xs text-gray-400">
+                  {pushAvailable ? 'Browser push alerts' : 'Push not available in this browser'}
+                </p>
+              </div>
+              <Toggle checked={notifPrefs.push} onChange={(v) => updateNotifPref('push', v)} disabled={!pushAvailable} />
+            </div>
+
+            {/* Call */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">Call Notifications</p>
+                <p className="text-xs text-gray-400">Alerts for incoming calls</p>
+              </div>
+              <Toggle checked={notifPrefs.call} onChange={(v) => updateNotifPref('call', v)} />
+            </div>
+
+            {/* SMS */}
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">SMS Notifications</p>
+                <p className="text-xs text-gray-400">Text message alerts</p>
+              </div>
+              <Toggle checked={notifPrefs.sms} onChange={(v) => updateNotifPref('sms', v)} />
+            </div>
+
+            {/* Quiet Hours */}
+            <div className="border-t border-gray-100 dark:border-gray-700 pt-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-gray-900 dark:text-white">Quiet Hours</p>
+                  <p className="text-xs text-gray-400">Mute notifications during set hours</p>
+                </div>
+                <Toggle checked={notifPrefs.quietHours} onChange={(v) => updateNotifPref('quietHours', v)} />
+              </div>
+              {notifPrefs.quietHours && (
+                <div className="mt-3 flex items-center gap-3 pl-1">
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-medium text-gray-500 dark:text-gray-400">From</label>
+                    <input
+                      type="time"
+                      value={notifPrefs.quietHoursStart}
+                      onChange={(e) => updateNotifPref('quietHoursStart', e.target.value)}
+                      className="rounded-btn border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    />
+                  </div>
+                  <span className="text-xs text-gray-400">—</span>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-medium text-gray-500 dark:text-gray-400">To</label>
+                    <input
+                      type="time"
+                      value={notifPrefs.quietHoursEnd}
+                      onChange={(e) => updateNotifPref('quietHoursEnd', e.target.value)}
+                      className="rounded-btn border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900 focus:border-telnyx-green focus:outline-none focus:ring-1 focus:ring-telnyx-green dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Appearance */}
+        <div className="rounded-card border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+          <h2 className="mb-4 text-sm font-semibold text-gray-900 dark:text-white uppercase tracking-wider">Appearance</h2>
+          <p className="mb-4 text-xs text-gray-400">Customise how the interface looks.</p>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-300 ${darkMode ? 'bg-indigo-900/30' : 'bg-amber-100'}`}>
+                {darkMode ? (
+                  <Moon className="h-5 w-5 text-indigo-300 transition-all duration-300" />
+                ) : (
+                  <Sun className="h-5 w-5 text-amber-500 transition-all duration-300" />
+                )}
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  {darkMode ? 'Dark Mode' : 'Light Mode'}
+                </p>
+                <p className="text-xs text-gray-400">
+                  {darkMode ? 'Easier on the eyes at night' : 'Bright and clean'}
+                </p>
+              </div>
+            </div>
+            <Toggle checked={darkMode} onChange={handleDarkModeToggle} />
+          </div>
+        </div>
+
         {/* Save */}
-        {error && <div className="rounded-btn bg-red-50 px-4 py-2 text-sm text-red-600">{error}</div>}
-        {success && <div className="rounded-btn bg-green-50 px-4 py-2 text-sm text-telnyx-green">{success}</div>}
+        {error && <div className="rounded-btn bg-red-50 px-4 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</div>}
+        {success && <div className="rounded-btn bg-green-50 px-4 py-2 text-sm text-telnyx-green dark:bg-green-900/20">{success}</div>}
         <button
           onClick={handleSave}
           disabled={isSaving}
@@ -182,6 +406,7 @@ export default function ProfilePage() {
           {isSaving ? 'Saving...' : 'Save Changes'}
         </button>
       </div>
+      )}
     </div>
   );
 }

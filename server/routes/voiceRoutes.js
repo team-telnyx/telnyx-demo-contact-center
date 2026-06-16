@@ -4,12 +4,13 @@ import { getOrgTelnyxClient, getWebhookBaseUrl } from '../src/services/org-telny
 import Voice from '../models/Voice.js';
 import User from '../models/User.js';
 import CallRecord from '../models/CallRecord.js';
-import { broadcast } from './websocket.js';
+import { broadcast, sendToRole } from './websocket.js';
 import * as ivrEngine from '../src/services/ivr-engine.js';
 import { holdMusicCache } from '../src/services/ivr-engine.js';
 import { authenticate } from '../src/middleware/auth.js';
 import { routeCallToAgent, routeToNextAgent, routeQueuedCallsToAgent } from '../src/services/auto-route.js';
 import { broadcastPush } from './pushRoutes.js';
+import { updateAgentCallState, clearAgentCallState, getSupervisorState, clearSupervisorState, setSupervisorState } from '../src/services/agent-state.js';
 
 const router = express.Router();
 
@@ -21,11 +22,13 @@ async function setAgentBusy(agentIdentifier) {
   agent.status = 'busy';
   await agent.save();
   console.log(`[voice] agent ${agent.username} → busy`);
-  broadcast('AGENT_STATUS_CHANGED', {
+  const statusEvent = {
     username: agent.username, status: 'busy',
     firstName: agent.firstName, lastName: agent.lastName,
     assignedQueue: agent.assignedQueue,
-  });
+  };
+  broadcast('AGENT_STATUS_CHANGED', statusEvent);
+  sendToRole('admin', 'AGENT_CALL_STATE', { username: agent.username, callState: 'active', status: 'busy' });
 }
 
 async function setAgentOnline(agentIdentifier) {
@@ -34,11 +37,15 @@ async function setAgentOnline(agentIdentifier) {
   agent.status = 'online';
   await agent.save();
   console.log(`[voice] agent ${agent.username} → online`);
-  broadcast('AGENT_STATUS_CHANGED', {
+  // Clear call state when agent goes back online
+  clearAgentCallState(agent.username);
+  const statusEvent = {
     username: agent.username, status: 'online',
     firstName: agent.firstName, lastName: agent.lastName,
     assignedQueue: agent.assignedQueue,
-  });
+  };
+  broadcast('AGENT_STATUS_CHANGED', statusEvent);
+  sendToRole('admin', 'AGENT_CALL_STATE', { username: agent.username, callState: 'idle', status: 'online' });
   routeQueuedCallsToAgent(agent.sipUsername).catch(err =>
     console.error('[voice] Error routing queued calls:', err.message)
   );
@@ -119,6 +126,14 @@ async function handleCallEnqueued(telnyx, data, callControlId) {
   }).catch(err => console.error('[Push] broadcastPush error:', err));
   console.log('Call Enqueued:', callControlId, 'Queue:', queueName);
 
+  // Notify supervisors of new queued call
+  sendToRole('admin', 'AGENT_CALL_STATE', {
+    event: 'call_enqueued',
+    callControlId,
+    queueName,
+    callerNumber: data.payload.from,
+  });
+
   await Voice.update(
     { queue_name: queueName },
     { where: { queue_uuid: callControlId } }
@@ -158,6 +173,23 @@ async function handleCallBridged(data, callControlId) {
   });
   if (voiceRecord?.accept_agent && !voiceRecord?.transfer_agent) {
     await setAgentBusy(voiceRecord.accept_agent);
+    // Track call state for the live wall
+    updateAgentCallState(voiceRecord.accept_agent, {
+      callState: 'active',
+      callDirection: 'inbound',
+      callerNumber: data.payload?.from || null,
+      calleeNumber: data.payload?.to || null,
+      callStartTime: new Date().toISOString(),
+      callControlId,
+    });
+    sendToRole('admin', 'AGENT_CALL_STATE', {
+      username: voiceRecord.accept_agent,
+      callState: 'active',
+      callDirection: 'inbound',
+      callerNumber: data.payload?.from || null,
+      calleeNumber: data.payload?.to || null,
+      callStartTime: new Date().toISOString(),
+    });
   }
 }
 
@@ -656,6 +688,26 @@ router.post('/outbound-webrtc', express.json(), async (req, res) => {
         client_state: Buffer.from(callControlId).toString('base64')
       });
       console.log(`WebRTC Call Answered (agent: ${initiatingAgent?.username})`);
+
+      // Track outbound call state for the live wall
+      if (initiatingAgent?.username) {
+        updateAgentCallState(initiatingAgent.username, {
+          callState: 'dialing',
+          callDirection: 'outbound',
+          callerNumber: fromNumber,
+          calleeNumber: toNumber,
+          callStartTime: new Date().toISOString(),
+          callControlId,
+        });
+        sendToRole('admin', 'AGENT_CALL_STATE', {
+          username: initiatingAgent.username,
+          callState: 'dialing',
+          callDirection: 'outbound',
+          callerNumber: fromNumber,
+          calleeNumber: toNumber,
+          callStartTime: new Date().toISOString(),
+        });
+      }
     }
 
     if (event_type === 'call.answered' && clientState === Buffer.from(callControlId).toString('base64')) {
@@ -751,6 +803,24 @@ router.post('/outbound-webrtc-bridge', express.json(), async (req, res) => {
       const voiceRecord = await Voice.findOne({ where: { queue_uuid: callControlId_Bridge } });
       if (voiceRecord?.accept_agent) await setAgentBusy(voiceRecord.accept_agent);
       console.log('[outbound-webrtc-bridge] Call Bridged (PSTN leg parked)');
+
+      // Update agent call state for live wall
+      if (voiceRecord?.accept_agent) {
+        updateAgentCallState(voiceRecord.accept_agent, {
+          callState: 'active',
+          callDirection: 'outbound',
+          calleeNumber: voiceRecord.destination_number,
+          callStartTime: new Date().toISOString(),
+          callControlId,
+        });
+        sendToRole('admin', 'AGENT_CALL_STATE', {
+          username: voiceRecord.accept_agent,
+          callState: 'active',
+          callDirection: 'outbound',
+          calleeNumber: voiceRecord.destination_number,
+          callStartTime: new Date().toISOString(),
+        });
+      }
     } catch (error) {
       console.error('[outbound-webrtc-bridge] Error bridging:', error.message);
     }
@@ -871,6 +941,109 @@ router.get('/call-events', authenticate, async (req, res) => {
     console.error('Error fetching call events:', error.message);
     res.json({ data: [] });
   }
+});
+
+// ═══════════════════════ SUPERVISOR MONITOR/WHISPER/BARGE WEBHOOK ═══════════════════════
+
+router.post('/supervisor-monitor', express.json(), async (req, res) => {
+  const event_type = req.body.data.event_type;
+  const callControlId = req.body.data.payload.call_control_id;
+  const sipcode = req.body.data.payload.sip_hangup_cause;
+  const hangupCause = req.body.data.payload.hangup_cause;
+  const supervisorUsername = req.query.supervisor;
+  const agentUsername = req.query.agent;
+  const mode = req.query.mode; // monitor | whisper | barge
+  const conferenceId = req.query.conferenceId;
+
+  let telnyx;
+  try { telnyx = await getOrgTelnyxClient(); } catch (err) {
+    console.error('[supervisor-monitor] Telnyx client unavailable:', err.message);
+    return res.status(200).send('OK');
+  }
+
+  if (event_type === 'call.answered') {
+    console.log(`[supervisor-monitor] Supervisor ${supervisorUsername} answered (${mode}) for agent ${agentUsername}`);
+
+    // For monitor mode, immediately mute the supervisor's leg so they can only listen
+    if (mode === 'monitor' && callControlId) {
+      try {
+        await telnyx.calls.actions.mute(callControlId);
+        console.log(`[supervisor-monitor] Muted supervisor leg ${callControlId}`);
+      } catch (muteErr) {
+        console.error(`[supervisor-monitor] Error muting supervisor leg: ${muteErr.message}`);
+      }
+    }
+
+    // Update supervisor state with the call control ID
+    const existingState = getSupervisorState(supervisorUsername);
+    if (existingState) {
+      setSupervisorState(supervisorUsername, {
+        ...existingState,
+        callControlId,
+      });
+    }
+
+    broadcast('AGENT_CALL_STATE', {
+      event: 'supervisor_connected',
+      supervisorUsername,
+      agentUsername,
+      mode,
+    });
+  }
+
+  if (event_type === 'call.hangup') {
+    const reason = hangupCause || `SIP ${sipcode}` || 'unknown';
+    console.log(`[supervisor-monitor] Supervisor ${supervisorUsername} hung up (${mode}): ${reason}`);
+
+    // Supervisor declined/failed to connect
+    if (sipcode === '480' || sipcode === '486' || sipcode === '487' || hangupCause === 'timeout') {
+      broadcast('AGENT_CALL_STATE', {
+        event: 'supervisor_failed',
+        supervisorUsername,
+        agentUsername,
+        mode,
+        reason,
+      });
+    } else {
+      // Supervisor left voluntarily or call ended
+      broadcast('AGENT_CALL_STATE', {
+        event: 'supervisor_left',
+        supervisorUsername,
+        agentUsername,
+        mode,
+      });
+    }
+
+    // Clean up supervisor state
+    clearSupervisorState(supervisorUsername);
+
+    // If whisper mode with conference, clear conference_id from voice records
+    if (mode === 'whisper' && conferenceId) {
+      try {
+        const voiceRecords = await Voice.findAll({ where: { conference_id: conferenceId } });
+        for (const vr of voiceRecords) {
+          await Voice.update({ conference_id: null }, { where: { uuid: vr.uuid } }).catch(() => {});
+        }
+      } catch (cleanupErr) {
+        console.error(`[supervisor-monitor] Error cleaning up conference: ${cleanupErr.message}`);
+      }
+    }
+
+    // For barge mode, clear conference_id from voice record so agent hangup works correctly
+    if (mode === 'barge') {
+      const voiceRecord = await Voice.findOne({
+        where: { accept_agent: agentUsername },
+      });
+      if (voiceRecord) {
+        await Voice.update(
+          { conference_id: null },
+          { where: { uuid: voiceRecord.uuid } }
+        ).catch(() => {});
+      }
+    }
+  }
+
+  res.status(200).send('OK');
 });
 
 export default router;

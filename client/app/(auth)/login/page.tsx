@@ -59,7 +59,7 @@ export default function LoginPage() {
     if (saved) { setUsername(saved); setRememberMe(true); }
   }, []);
 
-  const handleSubmit = useCallback(async (e) => {
+  const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);

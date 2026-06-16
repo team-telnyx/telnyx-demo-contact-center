@@ -147,8 +147,10 @@ export default function PhonePage() {
 
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-semibold text-gray-900">Phone Page</h1>
-      <hr className="mb-6 border-gray-200" />
+      <div className="mb-6">
+        <h1 className="text-2xl font-semibold text-gray-900">Phone</h1>
+        <p className="mt-1 text-sm text-gray-500">Manage calls, transfers, and recordings</p>
+      </div>
 
       {/* Active call info banner */}
       {['ACTIVE', 'DIALING', 'INCOMING'].includes(callState) && (
@@ -226,70 +228,108 @@ export default function PhonePage() {
           </div>
         </div>
 
-        {/* Agent Dashboard */}
+        {/* Online Agents */}
         <div className="rounded-card border border-gray-200 bg-white shadow-sm hover-lift">
-          <div className="rounded-t-card bg-black px-4 py-3">
-            <h2 className="font-semibold text-white">Agent Dashboard</h2>
+          <div className="rounded-t-card bg-black px-4 py-3 flex items-center justify-between">
+            <h2 className="font-semibold text-white">Online Agents</h2>
+            <span className="text-xs text-gray-400">
+              {filteredAgents.filter(a => a.status === 'online').length} of {filteredAgents.length} online
+            </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b bg-gray-50 text-xs uppercase text-gray-500">
-                <tr>
-                  <th className="px-4 py-3">Username</th>
-                  <th className="px-4 py-3">First Name</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Call Function</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {filteredAgents.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-center text-gray-400">
-                      No other agents
-                    </td>
-                  </tr>
-                ) : (
-                  filteredAgents.map((agent, i) => (
-                    <tr key={i} className="hover:bg-gray-50">
-                      <td className="px-4 py-3">{agent.username}</td>
-                      <td className="px-4 py-3">{agent.firstName}</td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-block h-2.5 w-2.5 rounded-full ${
-                            agent.status === 'online' ? 'bg-telnyx-green' : agent.status === 'away' ? 'bg-yellow-400' : agent.status === 'busy' || agent.status === 'dnd' ? 'bg-red-500' : 'bg-gray-400'
-                          }`}
+          <div className="p-3">
+            {filteredAgents.length === 0 ? (
+              <div className="py-8 text-center text-sm text-gray-400">
+                No other agents
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {filteredAgents.map((agent, i) => {
+                  const isOnline = agent.status === 'online';
+                  const statusConfig = {
+                    online: { dot: 'bg-telnyx-green', label: 'Online', textColor: 'text-green-700', bgLight: 'bg-green-50/50', border: 'border-green-200' },
+                    away: { dot: 'bg-yellow-400', label: 'Away', textColor: 'text-yellow-700', bgLight: 'bg-yellow-50/50', border: 'border-yellow-200' },
+                    busy: { dot: 'bg-red-500', label: 'Busy', textColor: 'text-red-700', bgLight: 'bg-red-50/50', border: 'border-red-200' },
+                    dnd: { dot: 'bg-red-500', label: 'Do Not Disturb', textColor: 'text-red-700', bgLight: 'bg-red-50/50', border: 'border-red-200' },
+                    break: { dot: 'bg-blue-400', label: 'On Break', textColor: 'text-blue-700', bgLight: 'bg-blue-50/50', border: 'border-blue-200' },
+                    offline: { dot: 'bg-gray-400', label: 'Offline', textColor: 'text-gray-500', bgLight: 'bg-gray-50/50', border: 'border-gray-200' },
+                  };
+                  const sc = statusConfig[agent.status] || statusConfig.offline;
+                  const name = agent.displayName || (agent.firstName && agent.lastName ? `${agent.firstName} ${agent.lastName}` : agent.firstName) || agent.username || '?';
+                  const nameParts = name.trim().split(/\s+/);
+                  const initials = nameParts.length >= 2
+                    ? `${nameParts[0][0]}${nameParts[nameParts.length - 1][0]}`.toUpperCase()
+                    : (nameParts[0]?.[0] || '?').toUpperCase();
+                  const displayName = name;
+
+                  return (
+                    <div
+                      key={i}
+                      className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors ${
+                        isOnline ? `${sc.bgLight} ${sc.border} hover:bg-green-50` : `${sc.bgLight} ${sc.border} hover:bg-gray-50`
+                      }`}
+                    >
+                      {/* Avatar / Initials */}
+                      {agent.googleAvatarUrl ? (
+                        <img
+                          src={agent.googleAvatarUrl}
+                          alt={displayName}
+                          className="h-9 w-9 rounded-full object-cover flex-shrink-0"
                         />
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          <button
-                            onClick={() => handleTransfer(agent.username)}
-                            disabled={!isActive || agent.status !== 'online' || warmTransferActive}
-                            className="rounded-btn bg-telnyx-green px-2 py-1 text-xs font-semibold text-white hover:bg-[#008c69] disabled:opacity-40"
-                          >
-                            Transfer
-                          </button>
-                          <button
-                            onClick={() => handleWarmTransfer(agent.username)}
-                            disabled={!isActive || agent.status !== 'online' || warmTransferActive}
-                            className="rounded-btn bg-purple-600 px-2 py-1 text-xs font-semibold text-white hover:bg-purple-700 disabled:opacity-40"
-                          >
-                            Warm Transfer
-                          </button>
+                      ) : agent.avatarUrl ? (
+                        <img
+                          src={agent.avatarUrl}
+                          alt={displayName}
+                          className="h-9 w-9 rounded-full object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold text-white flex-shrink-0 ${
+                          isOnline ? 'bg-telnyx-green' : 'bg-gray-400'
+                        }`}>
+                          {initials}
+                        </div>
+                      )}
+
+                      {/* Name + status */}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">{displayName}</p>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className={`h-2 w-2 rounded-full ${sc.dot}`} />
+                          <span className={`text-xs font-medium ${sc.textColor}`}>{sc.label}</span>
+                        </div>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <button
+                          onClick={() => handleTransfer(agent.username)}
+                          disabled={!isActive || !isOnline || warmTransferActive}
+                          className="rounded-btn bg-telnyx-green px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#008c69] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          title={!isActive ? 'No active call' : !isOnline ? 'Agent not online' : 'Blind transfer call'}
+                        >
+                          Transfer
+                        </button>
+                        <button
+                          onClick={() => handleWarmTransfer(agent.username)}
+                          disabled={!isActive || !isOnline || warmTransferActive}
+                          className="rounded-btn bg-purple-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          title={!isActive ? 'No active call' : !isOnline ? 'Agent not online' : 'Warm transfer call'}
+                        >
+                          Warm
+                        </button>
+                        {warmTransferActive && (
                           <button
                             onClick={handleCompleteWarmTransfer}
-                            disabled={!warmTransferActive}
-                            className="rounded-btn bg-orange-500 px-2 py-1 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-40"
+                            className="rounded-btn bg-orange-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-orange-600 transition-colors"
                           >
                             Complete
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>
