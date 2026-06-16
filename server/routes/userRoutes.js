@@ -5,6 +5,7 @@ import axios from 'axios';
 import { OAuth2Client } from 'google-auth-library';
 import { env } from '../src/config/env.js';
 import User from '../models/User.js';
+import sequelize from '../config/database.js';
 import { encrypt, decrypt } from '../src/utils/encryption.js';
 import { authenticate } from '../src/middleware/auth.js';
 import { routeQueuedCallsToAgent } from '../src/services/auto-route.js';
@@ -216,10 +217,34 @@ router.get('/user_data/:username', async (req, res) => {
 // Get all agents
 router.get('/agents', async (req, res) => {
   try {
-    const agents = await User.findAll();
-    res.status(200).json(agents);
+    // Raw query joining Users + Agents to get actual DB fields
+    const [rows] = await sequelize.query(`
+      SELECT
+        u.id,
+        u.username,
+        u."displayName",
+        u.role,
+        COALESCE(a.status, 'offline') AS status,
+        COALESCE(a.presence, 'offline') AS presence,
+        a."sipUsername"
+      FROM "Users" u
+      LEFT JOIN "Agents" a ON a."userId" = u.id
+      WHERE u."deletedAt" IS NULL
+      ORDER BY u."displayName"
+    `);
+    // Map displayName into firstName for frontend compatibility
+    const formatted = rows.map(r => {
+      const parts = (r.displayName || r.username || '').split(' ');
+      return {
+        ...r,
+        firstName: parts[0] || r.username,
+        lastName: parts.slice(1).join(' ') || '',
+      };
+    });
+    res.status(200).json(formatted);
   } catch (err) {
-    res.status(500).json(err);
+    console.error('[GET /agents] Error:', err);
+    res.status(500).json({ error: err.message });
   }
 });
 

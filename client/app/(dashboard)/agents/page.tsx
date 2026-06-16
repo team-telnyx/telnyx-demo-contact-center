@@ -94,7 +94,7 @@ export default function AgentsPage() {
   const [forceStatusAgentId, setForceStatusAgentId] = useState<any>(null);
   const { on } = useSocket();
   const { addToast } = useToast();
-  const menuRefs = useRef({});
+  const menuRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Role gate — only admin / supervisor may view this page.
   useEffect(() => {
@@ -120,7 +120,7 @@ export default function AgentsPage() {
 
   useEffect(() => {
     if (!isAllowed) return undefined;
-    const cleanups = [];
+    const cleanups: (() => void)[] = [];
     // Existing: agent:status for status changes
     cleanups.push(on('agent:status', (data) => {
       setAgents((prev) => prev.map((a) => a.id === data.agentId ? { ...a, status: data.status, lastSeenAt: new Date().toISOString() } : a));
@@ -147,8 +147,8 @@ export default function AgentsPage() {
 
   // Close dropdown when clicking outside
   useEffect(() => {
-    function handleClick(e) {
-      if (openMenuId && menuRefs.current[openMenuId] && !menuRefs.current[openMenuId].contains(e.target)) {
+    function handleClick(e: MouseEvent) {
+      if (openMenuId && menuRefs.current[openMenuId] && !menuRefs.current[openMenuId].contains(e.target as Node)) {
         setOpenMenuId(null);
       }
     }
@@ -159,7 +159,7 @@ export default function AgentsPage() {
   // Close force status dropdown on outside click
   useEffect(() => {
     if (!forceStatusAgentId) return;
-    function handleClick(e) {
+    function handleClick(e: MouseEvent) {
       const el = (e.target as HTMLElement).closest('[data-force-status-menu]');
       if (!el) setForceStatusAgentId(null);
     }

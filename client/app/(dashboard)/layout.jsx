@@ -206,7 +206,7 @@ export default function DashboardLayout({ children }) {
 
   return (
     <TelnyxRTCWrapper>
-      <div className="flex h-screen flex-col bg-[#eff3f6] dark:bg-gray-950">
+      <div className="flex h-screen flex-col bg-[#eff3f6] dark:bg-[#0a0a0a]">
         {/* Black AppBar Header */}
         <header className="fixed left-0 right-0 top-0 z-50 flex h-16 items-center justify-between bg-black px-4">
           {/* Left: hamburger + Telnyx logo */}
@@ -382,7 +382,7 @@ export default function DashboardLayout({ children }) {
         {/* Body below header */}
         <div className="flex flex-1 pt-16">
           {/* Left Sidebar */}
-          <aside className={`${sidebarOpen ? 'w-60' : 'w-16'} flex flex-col border-r border-gray-200 bg-white transition-all duration-300 dark:border-gray-800 dark:bg-gray-900`}>
+          <aside className={`${sidebarOpen ? 'w-60' : 'w-16'} flex flex-col border-r border-gray-200 bg-white transition-all duration-300 dark:border-[#1a1a1a] dark:bg-[#0e0e0e]`}>
             <nav className="flex-1 overflow-y-auto px-2 py-4">
               {filteredNavSections.map((section, sectionIdx) => (
                 <div key={section.label} className={sectionIdx > 0 ? 'mt-5' : ''}>
@@ -394,7 +394,7 @@ export default function DashboardLayout({ children }) {
                     </div>
                   )}
                   {!sidebarOpen && sectionIdx > 0 && (
-                    <div className="my-2 mx-2 border-t border-gray-200 dark:border-gray-700" />
+                    <div className="my-2 mx-2 border-t border-gray-200 dark:border-[#2a2a2a]" />
                   )}
                   <div className="space-y-0.5">
                     {section.items.map(({ label, href, icon, badgeKey }) => {
@@ -407,7 +407,7 @@ export default function DashboardLayout({ children }) {
                           className={`relative flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                             isActive
                               ? 'text-white'
-                              : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'
+                              : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-[#1a1a1a] dark:hover:text-gray-100'
                           }`}
                           style={isActive ? { backgroundColor: '#00a37a' } : undefined}
                           title={label}
@@ -431,7 +431,7 @@ export default function DashboardLayout({ children }) {
           </aside>
 
           {/* Main content area */}
-          <main className="flex-1 overflow-auto p-6 bg-[#eff3f6] dark:bg-gray-950">
+          <main className="flex-1 overflow-auto p-6 bg-[#eff3f6] dark:bg-[#0a0a0a]">
             {children}
           </main>
         </div>
