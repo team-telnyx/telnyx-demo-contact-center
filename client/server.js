@@ -31,6 +31,11 @@ function readCerts() {
 }
 
 function generateSelfSignedCerts() {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('No TLS certificates found in production. Aborting — do not use self-signed certs in production.');
+    process.exit(1);
+  }
+
   const certsDir = path.join(__dirname, 'certs');
   const keyPath = path.join(certsDir, 'key.pem');
   const certPath = path.join(certsDir, 'cert.pem');
@@ -39,7 +44,7 @@ function generateSelfSignedCerts() {
     return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
   }
 
-  console.log('Generating self-signed certificate...');
+  console.log('Generating self-signed certificate (development only)...');
   fs.mkdirSync(certsDir, { recursive: true });
   execSync(
     `openssl req -x509 -newkey rsa:2048 -keyout "${keyPath}" -out "${certPath}" -days 365 -nodes -subj "/CN=localhost"`,

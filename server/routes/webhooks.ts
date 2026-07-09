@@ -52,15 +52,23 @@ const callStates = new Map();
  */
 const SLA_TARGET_SECONDS = Number(process.env.SLA_TARGET_SECONDS) || 20;
 
-export function createWebhookRouter(models: any) {
+export function createWebhookRouter(models: any, internalLimiter?: any) {
   const router = Router();
 
   // ── Internal webhook: Go webhook handler → Node.js ───────────────────────
   // Receives validated, forwarded events from the Go webhook-handler service.
   // Authenticated via X-Internal-API-Key header.
-  router.post('/telnyx/internal', async (req: Request, res: Response) => {
+  const internalLimiterMiddleware = internalLimiter || ((req: any, res: any, next: any) => next());
+  router.post('/telnyx/internal', internalLimiterMiddleware, async (req: Request, res: Response) => {
     const apiKey = req.headers['x-internal-api-key'];
     const expectedKey = process.env.INTERNAL_API_KEY;
+
+    // In production: reject all requests if INTERNAL_API_KEY is not configured.
+    if (process.env.NODE_ENV === 'production' && !expectedKey) {
+      logger.error('Internal webhook: INTERNAL_API_KEY not set in production — rejecting all requests');
+      return res.status(500).json({ error: 'Internal webhook not configured' });
+    }
+
     if (!expectedKey || apiKey !== expectedKey) {
       logger.warn({ hasKey: !!apiKey }, 'Internal webhook: unauthorized');
       return res.status(401).json({ error: 'Unauthorized' });

@@ -21,7 +21,17 @@ function buildEd25519PublicKey(base64Raw: string): crypto.KeyObject {
 }
 
 export function verifyTelnyxSignature(publicKeyBase64: string | undefined) {
+  const isProduction = process.env.NODE_ENV === 'production';
   const disabled = process.env.WEBHOOK_VERIFY_DISABLED === 'true' || !publicKeyBase64;
+
+  // In production: signature verification is MANDATORY — no escape hatch.
+  if (isProduction && (!publicKeyBase64 || disabled)) {
+    return (_req: Request, res: Response, _next: NextFunction) => {
+      res.status(500).json({ error: 'TELNYX_PUBLIC_KEY must be set in production for webhook signature verification' });
+    };
+  }
+
+  // In development: allow disabling for convenience.
   if (disabled) {
     return (req: Request, _res: Response, next: NextFunction) => {
       if (!warned) {

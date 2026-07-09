@@ -61,10 +61,14 @@ async function main() {
     process.exit(1);
   }
 
-  // Sync in all environments — safe with alter (preserves data) and ensures
-  // tables are created on first deploy without needing to toggle NODE_ENV.
-  await sequelize.sync({ alter: true });
-  logger.info('Database synced (alter)');
+  // In development: sync() creates tables if missing (no data loss).
+  // In production: run migrations manually — never auto-alter schema.
+  if (env.NODE_ENV === 'development') {
+    await sequelize.sync();
+    logger.info('Database synced (development mode — tables created if missing)');
+  } else {
+    logger.info('Production mode — skipping schema sync. Run migrations manually: npx sequelize-cli db:migrate');
+  }
 
   initTelnyx(env.TELNYX_API_KEY);
   logger.info('Telnyx SDK initialised');
@@ -85,7 +89,9 @@ async function main() {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+        scriptSrc: env.NODE_ENV === 'development'
+          ? ["'self'", "'unsafe-inline'", "'unsafe-eval'"]
+          : ["'self'", "'unsafe-inline'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
         connectSrc: ["'self'", "wss:", "ws:", "https://api.telnyx.com", "https://wss.telnyx.com"],
@@ -133,9 +139,10 @@ async function main() {
     },
   }));
 
-  const authLimiter    = rateLimit({ windowMs: 15 * 60 * 1000, max: 20,  standardHeaders: true, legacyHeaders: false });
-  const webhookLimiter = rateLimit({ windowMs: 60 * 1000,      max: 500, standardHeaders: true, legacyHeaders: false });
-  const apiLimiter     = rateLimit({ windowMs: 60 * 1000,      max: 200, standardHeaders: true, legacyHeaders: false });
+  const authLimiter        = rateLimit({ windowMs: 15 * 60 * 1000, max: 20,  standardHeaders: true, legacyHeaders: false });
+  const webhookLimiter     = rateLimit({ windowMs: 60 * 1000,      max: 500, standardHeaders: true, legacyHeaders: false });
+  const internalWebhookLimiter = rateLimit({ windowMs: 60 * 1000,  max: 200, standardHeaders: true, legacyHeaders: false });
+  const apiLimiter         = rateLimit({ windowMs: 60 * 1000,      max: 200, standardHeaders: true, legacyHeaders: false });
 
   app.get('/health', (_req: express.Request, res: express.Response) =>
     res.json({
@@ -145,7 +152,7 @@ async function main() {
     }),
   );
 
-  app.use('/api/webhooks', webhookLimiter, createWebhookRouter(models));
+  app.use('/api/webhooks', webhookLimiter, createWebhookRouter(models, internalWebhookLimiter));
   app.use('/api/auth', authLimiter, createAuthRouter(models));
 
   const { publicRouter: chatPublicRouter, agentRouter: chatAgentRouter } = createChatRouter(models);

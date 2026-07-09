@@ -60,7 +60,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
       TELNYX_API_KEY: ${TELNYX_API_KEY:?TELNYX_API_KEY is required}
-      TELNYX_PUBLIC_KEY: ${TELNYX_PUBLIC_KEY:-}
+      TELNYX_PUBLIC_KEY: ${TELNYX_PUBLIC_KEY:?TELNYX_PUBLIC_KEY is required}
       TELNYX_APP_CONNECTION_ID: ${TELNYX_APP_CONNECTION_ID:?TELNYX_APP_CONNECTION_ID is required}
       TELNYX_SIP_CONNECTION_ID: ${TELNYX_SIP_CONNECTION_ID:?TELNYX_SIP_CONNECTION_ID is required}
       TELNYX_SIP_USERNAME: ${TELNYX_SIP_USERNAME:?TELNYX_SIP_USERNAME is required}
@@ -70,7 +70,7 @@ services:
       COMPANY_NAME: ${COMPANY_NAME:-Telnyx Contact Center}
       TELNYX_STT_ENABLED: ${TELNYX_STT_ENABLED:-true}
       TELNYX_AI_ENABLED: ${TELNYX_AI_ENABLED:-true}
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is required}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
       interval: 30s
@@ -96,8 +96,8 @@ services:
       - PORT=8090
       - NODE_SERVER_URL=http://app:3001
       - REDIS_URL=redis://redis:6379
-      - TELNYX_PUBLIC_KEY=${TELNYX_PUBLIC_KEY:-}
-      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-}
+      - TELNYX_PUBLIC_KEY=${TELNYX_PUBLIC_KEY:?TELNYX_PUBLIC_KEY is required}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:?INTERNAL_API_KEY is required}
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8090/health"]
       interval: 30s

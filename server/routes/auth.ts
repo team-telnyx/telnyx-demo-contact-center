@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import logger from '../middleware/errorHandler.js';
 import { loginAttemptLimiter, recordFailedLogin, recordSuccessfulLogin } from '../middleware/loginLimiter.js';
+import { loadEnv } from '../config/env.js';
 
 /**
  * Optional auth: parse Bearer token if present, otherwise leave req.user undefined.
@@ -42,22 +43,23 @@ export function createAuthRouter(models: any) {
       const { username, password } = loginSchema.parse(req.body);
       const user = await models.User.findOne({ where: { username } });
       if (!user) {
-        recordFailedLogin(req.ip);
+        await recordFailedLogin(req.ip || 'unknown');
         return res.status(401).json({ error: 'Invalid credentials' });
       }
 
       const valid = await bcrypt.compare(password, user.password);
       if (!valid) {
-        recordFailedLogin(req.ip);
+        await recordFailedLogin(req.ip || 'unknown');
         return res.status(401).json({ error: 'Invalid credentials' });
       }
 
-      recordSuccessfulLogin(req.ip);
+      await recordSuccessfulLogin(req.ip || 'unknown');
 
+      const env = loadEnv();
       const token = jwt.sign(
         { id: user.id, username: user.username, role: user.role },
-        process.env.JWT_SECRET!,
-        { expiresIn: (process.env.JWT_EXPIRES_IN as any) || '24h' },
+        env.JWT_SECRET,
+        { expiresIn: env.JWT_EXPIRES_IN as any },
       );
 
       logger.info({ userId: user.id, username }, 'User logged in');
