@@ -12,7 +12,7 @@ export function createAgentAssistRouter(models: any) {
     try {
       const schema = z.object({
         transcript: z.string().min(1),
-        context: z.record(z.any()).optional(),
+        context: z.record(z.string(), z.any()).optional(),
       });
       const { transcript, context } = schema.parse(req.body);
 

@@ -115,7 +115,7 @@ export function createRecordingsRouter(models: any) {
       });
 
       // Flatten for UI consumption
-      const recordings = rows.map((r) => {
+      const recordings = rows.map((r: any) => {
         const plain = r.toJSON();
         const call = plain.call || {};
         const agent = call.agent || null;

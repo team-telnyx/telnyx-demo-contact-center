@@ -24,7 +24,7 @@ export function createAnalyticsRouter(models: any) {
   router.use(requireRole('admin', 'supervisor'));
 
   // ── Helper: proxy a request to the Telnyx Usage Reports API ────────────
-  async function telnyxUsageFetch(path, query, apiKey) {
+  async function telnyxUsageFetch(path: string, query: Record<string, string | undefined>, apiKey: string) {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined && v !== null && v !== '') {
@@ -44,7 +44,7 @@ export function createAnalyticsRouter(models: any) {
     return res.json();
   }
 
-  function getApiKey(req) {
+  function getApiKey(req: any) {
     // Try env first, then fall back to whatever was configured
     return process.env.TELNYX_API_KEY;
   }
@@ -208,7 +208,7 @@ export function createAnalyticsRouter(models: any) {
       });
 
       // Enrich agent data with names
-      const agentIds = agentPerf.map(a => a.agentId).filter(Boolean);
+      const agentIds = agentPerf.map((a: any) => a.agentId).filter(Boolean);
       const agents = agentIds.length
         ? await models.Agent.findAll({
             where: { id: { [Op.in]: agentIds } },
@@ -216,9 +216,9 @@ export function createAnalyticsRouter(models: any) {
           })
         : [];
 
-      const agentMap = new Map<string, any>(agents.map(a => [a.id, a]));
+      const agentMap = new Map<string, any>(agents.map((a: any) => [a.id, a]));
 
-      const agentPerformance = agentPerf.map(ap => {
+      const agentPerformance = agentPerf.map((ap: any) => {
         const agent = agentMap.get(ap.agentId);
         return {
           agentId: ap.agentId,
@@ -249,16 +249,16 @@ export function createAnalyticsRouter(models: any) {
           ? Math.round(((totalCalls - prevTotalCalls) / prevTotalCalls) * 100)
           : (totalCalls > 0 ? 100 : 0),
         avgHandleTime,
-        byDirection: byDirection.reduce((acc, r) => {
+        byDirection: byDirection.reduce((acc: Record<string, number>, r: any) => {
           acc[r.direction] = parseInt(r.count, 10);
           return acc;
         }, {}),
-        byStatus: byStatus.reduce((acc, r) => {
+        byStatus: byStatus.reduce((acc: Record<string, number>, r: any) => {
           acc[r.status] = parseInt(r.count, 10);
           return acc;
         }, {}),
         agentPerformance,
-        dailyVolume: dailyVolume.map(d => ({
+        dailyVolume: dailyVolume.map((d: any) => ({
           date: d.date,
           count: parseInt(d.count, 10),
         })),

@@ -11,7 +11,10 @@ interface DecodedUser {
 declare global {
   namespace Express {
     interface Request {
-      user?: DecodedUser;
+      // Populated by the auth middleware. Typed as required because every
+      // route that reads it sits behind authenticate(); unauthenticated
+      // routes never touch req.user.
+      user: DecodedUser;
     }
   }
 }

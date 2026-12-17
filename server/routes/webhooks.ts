@@ -156,9 +156,9 @@ export function createWebhookRouter(models: any, internalLimiter?: any) {
       from: event.from || null,
       to: event.to || null,
       receivedAt,
-      processingTime: null,  // filled after handler completes
+      processingTime: null as number | null,  // filled after handler completes
       payload: data.payload || {},
-      error: null,
+      error: null as string | null,
     };
 
     try {
@@ -215,7 +215,7 @@ export function createWebhookRouter(models: any, internalLimiter?: any) {
       }
     } catch (err) {
       logger.error({ err, eventType, eventId }, 'Webhook handler threw — call may be in bad state');
-      webhookEntry.error = err.message || String(err);
+      webhookEntry.error = (err as Error).message || String(err);
       // Push to internal event log too
       logger.error({ eventType, callControlId: event.call_control_id, eventId, err }, 'Webhook handler threw for event');
     }

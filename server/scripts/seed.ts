@@ -27,7 +27,7 @@ async function seed() {
 
   if (adminCreated) {
     await models.Agent.create({
-      userId: admin.id,
+      userId: (admin as any).id,
       priority: 99,
       status: 'offline',
       queues: ['clinical_queue', 'care_queue', 'billing_queue'],
@@ -51,7 +51,7 @@ async function seed() {
 
   if (a1Created) {
     await models.Agent.create({
-      userId: agent1.id,
+      userId: (agent1 as any).id,
       priority: 1,
       status: 'offline',
       queues: ['clinical_queue', 'care_queue'],
@@ -73,7 +73,7 @@ async function seed() {
 
   if (a2Created) {
     await models.Agent.create({
-      userId: agent2.id,
+      userId: (agent2 as any).id,
       priority: 2,
       status: 'offline',
       queues: ['clinical_queue', 'billing_queue'],
@@ -222,9 +222,9 @@ async function seed() {
   let sessionsCreated = 0;
   for (const agent of allAgents) {
     const [session, created] = await models.AgentSession.findOrCreate({
-      where: { agentId: agent.id },
+      where: { agentId: (agent as any).id },
       defaults: {
-        agentId: agent.id,
+        agentId: (agent as any).id,
         status: 'offline',
         currentCallId: null,
         statusChangedAt: new Date(),

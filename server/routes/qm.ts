@@ -40,13 +40,13 @@ const evaluationCreateSchema = z.object({
   formId: z.string().uuid(),
   agentId: z.string().uuid(),
   callId: z.string().uuid().optional(),
-  scores: z.record(z.any()),
+  scores: z.record(z.string(), z.any()),
   notes: z.string().optional(),
   status: z.enum(['draft', 'submitted', 'reviewed']).default('draft'),
 });
 
 const evaluationUpdateSchema = z.object({
-  scores: z.record(z.any()).optional(),
+  scores: z.record(z.string(), z.any()).optional(),
   notes: z.string().optional(),
   status: z.enum(['draft', 'submitted', 'reviewed']).optional(),
 });

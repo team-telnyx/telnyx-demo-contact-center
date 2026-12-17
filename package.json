@@ -20,19 +20,6 @@
         "test:server": "cd server && pnpm test"
     },
     "devDependencies": {
-        "@types/multer": "^2.2.0",
-        "@types/nodemailer": "^8.0.1",
         "concurrently": "^6.5.1"
-    },
-    "dependencies": {
-        "@telnyx/webrtc": "^2.14.0",
-        "axios": "^1.6.0",
-        "crypto": "^1.0.1",
-        "nodemailer": "^9.0.3",
-        "recharts": "^3.10.1",
-        "telnyx": "^6.22.1",
-        "typescript": "^5.9.3",
-        "uuid": "^13.0.0",
-        "ws": "^8.13.0"
     }
 }

@@ -18,7 +18,7 @@ import logger from '../middleware/errorHandler.js';
 export function createCannedResponsesRouter(models: any) {
   const router = Router();
 
-  const isPriv = (req) => req.user?.role === 'admin' || req.user?.role === 'supervisor';
+  const isPriv = (req: any) => req.user?.role === 'admin' || req.user?.role === 'supervisor';
 
   // List — supports ?search=foo&category=greetings
   router.get('/', async (req: Request, res: Response, next: NextFunction) => {

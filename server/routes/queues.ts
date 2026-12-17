@@ -33,7 +33,7 @@ const createSchema = z.object({
   overflowAction: z.enum(['voicemail', 'callback', 'hangup', 'transfer']).optional(),
   overflowTarget: z.string().optional(),
   required_XqSkls: z.array(skillSchema).optional(),
-  metadata: z.record(z.any()).optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
   sendPostCallSms: z.boolean().optional(),
   voicemailNotifySms: z.string().optional(),
   voicemailNotifyEmail: z.string().email().optional().or(z.literal('')),
@@ -56,7 +56,7 @@ export function createQueuesRouter(models: any) {
         order: [['priority', 'ASC'], ['name', 'ASC']],
       });
       const liveDepth = await getQueueStatus();
-      const rows = queues.map((q) => {
+      const rows = queues.map((q: any) => {
         const plain = q.get({ plain: true });
         const live = liveDepth[plain.name] || { depth: 0, oldestWaitMs: 0 };
         return { ...plain, depth: live.depth, oldestWaitMs: live.oldestWaitMs };
@@ -103,7 +103,7 @@ export function createQueuesRouter(models: any) {
       res.status(201).json(queue);
     } catch (err) {
       if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues });
-      if (err.name === 'SequelizeUniqueConstraintError') {
+      if ((err as any).name === 'SequelizeUniqueConstraintError') {
         return res.status(409).json({ error: 'Queue name must be unique' });
       }
       next(err);

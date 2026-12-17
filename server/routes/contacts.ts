@@ -4,7 +4,7 @@ import { z } from 'zod';
 import logger from '../middleware/errorHandler.js';
 
 // Escape LIKE wildcard characters in user input to prevent unexpected pattern matching
-function escapeLike(str) {
+function escapeLike(str: string) {
   return str.replace(/[%_\\]/g, '\\$&');
 }
 import { requireRole } from '../middleware/auth.js';
@@ -16,7 +16,7 @@ const createSchema = z.object({
   company: z.string().optional(),
   tags: z.array(z.string()).optional(),
   notes: z.string().optional(),
-  metadata: z.record(z.any()).optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
   sentiment: z.enum(['positive', 'neutral', 'negative', 'unknown']).optional(),
 });
 

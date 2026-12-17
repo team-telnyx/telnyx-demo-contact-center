@@ -257,7 +257,7 @@ export function createChatRouter(models: any) {
     visitorEmail: z.string().email().max(320).optional().or(z.literal('')),
     subject: z.string().max(500).optional(),
     queueName: z.string().max(100).optional(),
-    metadata: z.record(z.any()).optional(),
+    metadata: z.record(z.string(), z.any()).optional(),
   });
 
   // GET /api/chat/agent-status — public, no auth. Returns whether agents are online.
@@ -400,7 +400,7 @@ export function createChatRouter(models: any) {
       // Session token validation
       const rawToken = data.sessionToken || req.headers['x-chat-token'];
       const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
-      if (!validateSessionToken(token, conversationId, req.ip)) {
+      if (!token || !validateSessionToken(token, conversationId, req.ip ?? '')) {
         return res.status(403).json({ error: 'Invalid or missing session token' });
       }
 

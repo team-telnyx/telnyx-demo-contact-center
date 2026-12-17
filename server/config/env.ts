@@ -31,6 +31,7 @@ interface EnvData {
   TELNYX_SIP_USERNAME: string;
   TELNYX_SIP_PASSWORD: string;
   TELNYX_FROM_NUMBER?: string;
+  TELNYX_DEFAULT_CALLER_ID?: string;
   ENCRYPTION_KEY: string;
   PUBLIC_URL: string;
   COMPANY_NAME: string;
@@ -75,6 +76,7 @@ const envSchema = z.object({
   TELNYX_SIP_CONNECTION_ID: z.string().min(1, 'TELNYX_SIP_CONNECTION_ID is required'),
   TELNYX_SIP_USERNAME: z.string().min(1, 'TELNYX_SIP_USERNAME is required'),
   TELNYX_SIP_PASSWORD: z.string().min(1, 'TELNYX_SIP_PASSWORD is required'),
+  TELNYX_DEFAULT_CALLER_ID: z.string().optional(),
 
   // ── Encryption (required) ─────────────────────────────────────────────
   ENCRYPTION_KEY: z.string().min(1, 'ENCRYPTION_KEY is required (run: openssl rand -base64 32)'),
