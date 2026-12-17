@@ -16,7 +16,10 @@ export function initDatabase(dbUrl: string): Sequelize {
   sequelize = new Sequelize(dbUrl, {
     dialect: 'postgres',
     dialectOptions: sslRequired
-      ? { ssl: { rejectUnauthorized: false } }
+      ? { ssl: process.env.DB_CA_CERT
+          ? { ca: process.env.DB_CA_CERT, rejectUnauthorized: true }
+          : { rejectUnauthorized: false }
+        }
       : undefined,
     pool: {
       min: 2,

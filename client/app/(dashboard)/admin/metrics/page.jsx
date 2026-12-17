@@ -1,215 +1,494 @@
 'use client';
 
-import { useState } from 'react';
-import { useGetAgentMetricsQuery, useGetCallReportsQuery } from '../../../../src/store/api';
+import { useState, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
+import {
+  Phone,
+  Clock,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Activity,
+  Users,
+  Award,
+  Gauge,
+  Timer,
+  AlertTriangle,
+  Loader2,
+  BarChart3,
+  PieChart as PieIcon,
+  Calendar,
+} from 'lucide-react';
+import api from '../../../../lib/api';
 
+// ── Helpers ────────────────────────────────────────────────────────────
 function formatDuration(seconds) {
-  if (!seconds) return '0s';
+  if (!seconds || seconds <= 0) return '0s';
   const s = Math.round(Number(seconds));
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
-  return `${m}m ${s % 60}s`;
+  const rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
 }
 
-function DateRangeSelector({ value, onChange }) {
-  const ranges = [
-    { label: 'Today', key: 'today' },
-    { label: 'This Week', key: 'week' },
-    { label: 'This Month', key: 'month' },
-    { label: 'All Time', key: 'all' },
-  ];
+function formatPct(n) {
+  if (n == null || isNaN(n)) return '—';
+  return `${Math.round(n)}%`;
+}
+
+const PERIOD_OPTIONS = [
+  { label: 'Today', value: 'today' },
+  { label: 'This Week', value: 'week' },
+  { label: 'This Month', value: 'month' },
+  { label: 'Last 30 Days', value: 'last_30' },
+];
+
+const DONUT_COLORS = ['#00C08B', '#D4FF4F', '#00E3AA', '#FF5470', '#6b7872'];
+const BAR_COLORS = {
+  completed: '#00C08B',
+  answered: '#00C08B',
+  abandoned: '#FF5470',
+  missed: '#FF5470',
+  transferred: '#D4FF4F',
+  failed: '#FF5470',
+  busy: '#FF5470',
+  ringing: '#D4FF4F',
+  bridging: '#00E3AA',
+  default: '#6b7872',
+};
+
+// ── KPI Card ───────────────────────────────────────────────────────────
+function KpiCard({ icon: Icon, label, value, sublabel, trend, accent = 'green', delay = 0 }) {
+  const trendIcon = trend > 0 ? <TrendingUp className="w-3 h-3" /> : trend < 0 ? <TrendingDown className="w-3 h-3" /> : <Minus className="w-3 h-3" />;
+  const trendColor = trend > 0 ? 'text-tx-green' : trend < 0 ? 'text-tx-red' : 'text-tx-tt';
+  const accentMap = {
+    green: 'from-tx-green/20 to-tx-green/5 border-tx-green/20',
+    citron: 'from-tx-citron/20 to-tx-citron/5 border-tx-citron/20',
+    red: 'from-tx-red/20 to-tx-red/5 border-tx-red/20',
+    blue: 'from-blue-500/20 to-blue-500/5 border-blue-500/20',
+  };
 
   return (
-    <div className="flex gap-2">
-      {ranges.map((r) => (
-        <button key={r.key} onClick={() => onChange(r.key)}
-          className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-            value === r.key
-              ? 'bg-telnyx-green text-white'
-              : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
-          }`}>
-          {r.label}
-        </button>
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay, duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+      className={`relative bg-gradient-to-br ${accentMap[accent]} bg-tx-s2 border rounded-2xl p-4 overflow-hidden`}
+    >
+      <div className="flex items-start justify-between mb-2">
+        <div className="w-9 h-9 rounded-xl bg-tx-s3 border border-tx-bdefault flex items-center justify-center">
+          <Icon className="w-4 h-4 text-tx-green" />
+        </div>
+        {trend != null && trend !== 0 && (
+          <div className={`flex items-center gap-1 text-[11px] font-semibold ${trendColor}`}>
+            {trendIcon}
+            <span className="tnum">{Math.abs(trend)}%</span>
+          </div>
+        )}
+      </div>
+      <p className="text-2xl font-bold text-tx-tp tnum">{value}</p>
+      <p className="text-[10px] font-semibold text-tx-ts uppercase tracking-[0.14em] mt-0.5">{label}</p>
+      {sublabel && <p className="text-[10px] text-tx-tt mt-0.5">{sublabel}</p>}
+    </motion.div>
+  );
+}
+
+// ── Custom Tooltip ─────────────────────────────────────────────────────
+function ChartTooltip({ active, payload, label, suffix = '' }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-tx-s1 border border-tx-bdefault rounded-lg px-3 py-2 shadow-xl text-xs">
+      {label && <p className="text-tx-ts mb-1 font-medium">{label}</p>}
+      {payload.map((entry, i) => (
+        <p key={i} className="text-tx-tp font-semibold tnum">
+          {entry.name}: {entry.value}{suffix}
+        </p>
       ))}
     </div>
   );
 }
 
-function getDateRange(key) {
-  const now = new Date();
-  switch (key) {
-    case 'today': {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      return { startDate: start.toISOString(), endDate: now.toISOString() };
-    }
-    case 'week': {
-      const start = new Date(now);
-      start.setDate(now.getDate() - now.getDay());
-      start.setHours(0, 0, 0, 0);
-      return { startDate: start.toISOString(), endDate: now.toISOString() };
-    }
-    case 'month': {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { startDate: start.toISOString(), endDate: now.toISOString() };
-    }
-    default:
-      return {};
-  }
-}
-
-export default function MetricsPage() {
-  const [dateRange, setDateRange] = useState('all');
-  const reportParams = getDateRange(dateRange);
-
-  const { data: metrics, isLoading: metricsLoading } = useGetAgentMetricsQuery(undefined, {
-    pollingInterval: 10000,
-    refetchOnFocus: true,
-    refetchOnMountOrArgChange: true,
-  });
-  const { data: reports, isLoading: reportsLoading } = useGetCallReportsQuery(reportParams);
-
-  const statusColor = (status) => {
-    const map = { online: 'bg-green-500', busy: 'bg-red-500', away: 'bg-yellow-400', break: 'bg-blue-400', dnd: 'bg-purple-500', offline: 'bg-gray-400' };
-    return map[status] || 'bg-gray-400';
-  };
-
-  const statusBg = (status) => {
-    const map = {
-      online: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
-      busy: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300',
-      away: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300',
-      break: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
-      dnd: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300',
-      offline: 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300',
-    };
-    return map[status] || map.offline;
-  };
+// ── Agent Leaderboard ──────────────────────────────────────────────────
+function AgentLeaderboard({ agents }) {
+  if (!agents?.length) return null;
+  const maxCalls = Math.max(...agents.map(a => a.totalCalls || 0), 1);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Agent Metrics</h1>
-        <DateRangeSelector value={dateRange} onChange={setDateRange} />
+    <div className="bg-tx-s2 border border-tx-bdefault rounded-2xl p-5">
+      <div className="flex items-center gap-2 mb-4">
+        <Award className="w-4 h-4 text-tx-citron" />
+        <h3 className="text-sm font-semibold text-tx-tp">Agent Performance</h3>
+      </div>
+      <div className="space-y-2">
+        {agents
+          .slice()
+          .sort((a, b) => (b.totalCalls || 0) - (a.totalCalls || 0))
+          .map((agent, i) => {
+            const barPct = ((agent.totalCalls || 0) / maxCalls) * 100;
+            const isTop = i === 0;
+            return (
+              <div key={agent.agentId || i} className="flex items-center gap-3">
+                <span className={`w-5 text-center text-[11px] font-bold ${isTop ? 'text-tx-citron' : 'text-tx-tt'}`}>
+                  {i + 1}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-medium text-tx-tp truncate">{agent.agentName || 'Unknown'}</span>
+                    <span className="text-xs font-semibold text-tx-ts tnum ml-2">{agent.totalCalls || 0} calls</span>
+                  </div>
+                  <div className="h-1.5 bg-tx-s3 rounded-full overflow-hidden">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${barPct}%` }}
+                      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1], delay: i * 0.05 }}
+                      className={`h-full rounded-full ${isTop ? 'bg-tx-citron' : 'bg-tx-green'}`}
+                    />
+                  </div>
+                </div>
+                <span className="text-[10px] text-tx-tt tnum w-16 text-right">
+                  avg {formatDuration(agent.avgDuration)}
+                </span>
+              </div>
+            );
+          })}
+      </div>
+    </div>
+  );
+}
+
+// ── Hourly Heatmap ─────────────────────────────────────────────────────
+function HourlyHeatmap({ data }) {
+  const hours = Array.from({ length: 24 }, (_, h) => h);
+  const maxCount = Math.max(...data.map(d => d.count || 0), 1);
+
+  function getColor(count) {
+    if (!count) return 'bg-tx-s3';
+    const intensity = count / maxCount;
+    if (intensity > 0.75) return 'bg-tx-green';
+    if (intensity > 0.5) return 'bg-tx-green/70';
+    if (intensity > 0.25) return 'bg-tx-green/40';
+    return 'bg-tx-green/20';
+  }
+
+  return (
+    <div className="bg-tx-s2 border border-tx-bdefault rounded-2xl p-5">
+      <div className="flex items-center gap-2 mb-4">
+        <Calendar className="w-4 h-4 text-tx-green" />
+        <h3 className="text-sm font-semibold text-tx-tp">Hourly Call Volume Heatmap</h3>
+      </div>
+      <div className="grid grid-cols-12 gap-1">
+        {hours.map(h => {
+          const entry = data.find(d => d.hour === h);
+          const count = entry?.count || 0;
+          return (
+            <div
+              key={h}
+              className={`${getColor(count)} rounded-md flex items-center justify-center text-[9px] font-semibold tnum transition-all hover:scale-110 hover:z-10 relative group cursor-default`}
+              style={{ aspectRatio: '1', minWidth: '28px' }}
+              title={`${h}:00 — ${count} calls`}
+            >
+              {count > 0 && <span className="text-tx-s1">{count}</span>}
+              <div className="absolute -top-7 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-tx-s1 border border-tx-bdefault rounded px-1.5 py-0.5 text-[9px] text-tx-tp pointer-events-none whitespace-nowrap z-20">
+                {String(h).padStart(2, '0')}:00 → {count}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex items-center justify-between mt-3 text-[10px] text-tx-tt">
+        <span>00:00</span>
+        <div className="flex items-center gap-1">
+          <span>Less</span>
+          <div className="flex gap-0.5">
+            <div className="w-3 h-3 rounded bg-tx-s3" />
+            <div className="w-3 h-3 rounded bg-tx-green/20" />
+            <div className="w-3 h-3 rounded bg-tx-green/40" />
+            <div className="w-3 h-3 rounded bg-tx-green/70" />
+            <div className="w-3 h-3 rounded bg-tx-green" />
+          </div>
+          <span>More</span>
+        </div>
+        <span>23:00</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Main Page ──────────────────────────────────────────────────────────
+export default function MetricsPage() {
+  const [period, setPeriod] = useState('today');
+  const [summary, setSummary] = useState(null);
+  const [hourly, setHourly] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const [sum, hr] = await Promise.all([
+          api.get(`/analytics/summary?period=${period}`),
+          api.get(`/analytics/hourly-volume?period=${period}`).catch(() => []),
+        ]);
+        if (cancelled) return;
+        setSummary(sum);
+        setHourly(Array.isArray(hr) ? hr : (hr?.data || []));
+      } catch (err) {
+        if (!cancelled) setError(err.message || 'Failed to load analytics');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    load();
+    const interval = setInterval(load, 30000); // auto-refresh every 30s
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [period]);
+
+  // ── Derived data ──────────────────────────────────────────────────────
+  const dailyVolume = useMemo(() => {
+    if (!summary?.dailyVolume) return [];
+    return summary.dailyVolume.map(d => ({
+      date: d.date?.slice(5) || d.date, // MM-DD
+      calls: d.count,
+    }));
+  }, [summary]);
+
+  const byDirectionData = useMemo(() => {
+    if (!summary?.byDirection) return [];
+    return Object.entries(summary.byDirection).map(([name, value]) => ({ name, value }));
+  }, [summary]);
+
+  const byStatusData = useMemo(() => {
+    if (!summary?.byStatus) return [];
+    return Object.entries(summary.byStatus).map(([name, value]) => ({
+      name: name.charAt(0).toUpperCase() + name.slice(1),
+      value,
+      fill: BAR_COLORS[name] || BAR_COLORS.default,
+    }));
+  }, [summary]);
+
+  const abandonedRate = useMemo(() => {
+    if (!summary?.byStatus) return 0;
+    const total = Object.values(summary.byStatus).reduce((a, b) => a + b, 0);
+    const abandoned = (summary.byStatus.abandoned || 0) + (summary.byStatus.missed || 0) + (summary.byStatus.failed || 0);
+    return total > 0 ? Math.round((abandoned / total) * 100) : 0;
+  }, [summary]);
+
+  const slaPct = useMemo(() => {
+    if (!summary?.byStatus) return null;
+    const total = Object.values(summary.byStatus).reduce((a, b) => a + b, 0);
+    const answered = (summary.byStatus.completed || 0) + (summary.byStatus.answered || 0) + (summary.byStatus.bridging || 0);
+    return total > 0 ? Math.round((answered / total) * 100) : null;
+  }, [summary]);
+
+  if (loading && !summary) {
+    return (
+      <div className="p-6 flex items-center justify-center min-h-[400px]">
+        <Loader2 className="w-6 h-6 animate-spin text-tx-green" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-6">
+        <div className="bg-tx-red/10 border border-tx-red/20 rounded-2xl p-6 text-center max-w-md mx-auto mt-12">
+          <AlertTriangle className="w-8 h-8 text-tx-red mx-auto mb-3" />
+          <p className="text-sm text-tx-tp font-medium">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 space-y-5 animate-fade-in">
+      {/* ── Header ───────────────────────────────────────────────────── */}
+      <div className="flex items-start justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl gradient-primary flex items-center justify-center shadow-lg shadow-tx-green/20">
+            <BarChart3 className="w-5 h-5 text-white" strokeWidth={2} />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-tx-tp tracking-tight">Analytics Dashboard</h1>
+            <p className="text-[11px] text-tx-ts mt-0.5">Real-time contact center performance metrics</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {PERIOD_OPTIONS.map(opt => (
+            <button
+              key={opt.value}
+              onClick={() => setPeriod(opt.value)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                period === opt.value
+                  ? 'gradient-primary text-white shadow-lg shadow-tx-green/20'
+                  : 'bg-tx-s3 border border-tx-bdefault text-tx-ts hover:bg-tx-s4 hover:text-tx-tp'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Agent Status Overview */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-        <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Agent Status Overview</h2>
-        {metricsLoading ? (
-          <div className="text-gray-500">Loading...</div>
+      {/* ── KPI Cards Row ────────────────────────────────────────────── */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <KpiCard
+          icon={Phone}
+          label="Total Calls"
+          value={summary?.totalCalls ?? 0}
+          sublabel={`prev: ${summary?.prevTotalCalls ?? 0}`}
+          trend={summary?.trend}
+          accent="green"
+          delay={0}
+        />
+        <KpiCard
+          icon={Clock}
+          label="Avg Handle Time"
+          value={formatDuration(summary?.avgHandleTime)}
+          sublabel="talk + hold + wrap"
+          accent="citron"
+          delay={0.05}
+        />
+        <KpiCard
+          icon={AlertTriangle}
+          label="Abandoned Rate"
+          value={formatPct(abandonedRate)}
+          sublabel={abandonedRate > 10 ? 'Above target' : 'Within target'}
+          accent={abandonedRate > 10 ? 'red' : 'green'}
+          delay={0.1}
+        />
+        <KpiCard
+          icon={Gauge}
+          label="SLA %"
+          value={formatPct(slaPct)}
+          sublabel="answered / total"
+          accent={slaPct != null && slaPct >= 80 ? 'green' : 'red'}
+          delay={0.15}
+        />
+      </div>
+
+      {/* ── Call Volume Trend ────────────────────────────────────────── */}
+      <div className="bg-tx-s2 border border-tx-bdefault rounded-2xl p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <Activity className="w-4 h-4 text-tx-green" />
+          <h3 className="text-sm font-semibold text-tx-tp">Call Volume Trend</h3>
+          <span className="text-[10px] text-tx-tt ml-auto">{dailyVolume.length} data points</span>
+        </div>
+        {dailyVolume.length === 0 ? (
+          <div className="h-[200px] flex items-center justify-center text-tx-tt text-xs">No data for this period</div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
-            {Object.entries(metrics?.statusCounts || {}).map(([status, count]) => (
-              <div key={status} className={`rounded-lg p-4 text-center ${statusBg(status)}`}>
-                <p className="text-2xl font-bold">{count}</p>
-                <p className="text-sm font-medium capitalize">{status}</p>
-              </div>
-            ))}
-          </div>
+          <ResponsiveContainer width="100%" height={200}>
+            <AreaChart data={dailyVolume} margin={{ top: 5, right: 10, bottom: 0, left: -20 }}>
+              <defs>
+                <linearGradient id="callGradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#00C08B" stopOpacity={0.3} />
+                  <stop offset="100%" stopColor="#00C08B" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e2622" vertical={false} />
+              <XAxis dataKey="date" tick={{ fill: '#6b7872', fontSize: 10 }} axisLine={{ stroke: '#1e2622' }} tickLine={false} />
+              <YAxis tick={{ fill: '#6b7872', fontSize: 10 }} axisLine={false} tickLine={false} />
+              <Tooltip content={<ChartTooltip suffix=" calls" />} />
+              <Area
+                type="monotone"
+                dataKey="calls"
+                stroke="#00C08B"
+                strokeWidth={2}
+                fill="url(#callGradient)"
+                name="Calls"
+              />
+            </AreaChart>
+          </ResponsiveContainer>
         )}
       </div>
 
-      {/* Call Statistics */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-        <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Call Statistics</h2>
-        {reportsLoading ? (
-          <div className="text-gray-500">Loading...</div>
-        ) : (
-          <div className="grid grid-cols-3 gap-4">
-            <div className="rounded-lg bg-gray-50 dark:bg-gray-700 p-4">
-              <p className="text-sm text-gray-500 dark:text-gray-400">Total Calls</p>
-              <p className="text-3xl font-bold text-gray-900 dark:text-white">{reports?.totalCalls || 0}</p>
-            </div>
-            <div className="rounded-lg bg-gray-50 dark:bg-gray-700 p-4">
-              <p className="text-sm text-gray-500 dark:text-gray-400">Avg Duration</p>
-              <p className="text-3xl font-bold text-gray-900 dark:text-white">{formatDuration(reports?.avgDuration)}</p>
-            </div>
-            <div className="rounded-lg bg-gray-50 dark:bg-gray-700 p-4">
-              <p className="text-sm text-gray-500 dark:text-gray-400">Avg Wait Time</p>
-              <p className="text-3xl font-bold text-gray-900 dark:text-white">{formatDuration(reports?.avgWaitTime)}</p>
-            </div>
+      {/* ── Charts Row: Direction Donut + Status Bar ─────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Calls by Direction Donut */}
+        <div className="bg-tx-s2 border border-tx-bdefault rounded-2xl p-5">
+          <div className="flex items-center gap-2 mb-4">
+            <PieIcon className="w-4 h-4 text-tx-citron" />
+            <h3 className="text-sm font-semibold text-tx-tp">Calls by Direction</h3>
           </div>
-        )}
+          {byDirectionData.length === 0 ? (
+            <div className="h-[220px] flex items-center justify-center text-tx-tt text-xs">No data</div>
+          ) : (
+            <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie
+                  data={byDirectionData}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={50}
+                  outerRadius={80}
+                  paddingAngle={3}
+                  dataKey="value"
+                  nameKey="name"
+                >
+                  {byDirectionData.map((_, i) => (
+                    <Cell key={i} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip content={<ChartTooltip />} />
+                <Legend
+                  wrapperStyle={{ fontSize: '11px', color: '#9ba8a0' }}
+                  iconType="circle"
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+
+        {/* Calls by Status Bar */}
+        <div className="bg-tx-s2 border border-tx-bdefault rounded-2xl p-5">
+          <div className="flex items-center gap-2 mb-4">
+            <BarChart3 className="w-4 h-4 text-tx-green" />
+            <h3 className="text-sm font-semibold text-tx-tp">Calls by Status</h3>
+          </div>
+          {byStatusData.length === 0 ? (
+            <div className="h-[220px] flex items-center justify-center text-tx-tt text-xs">No data</div>
+          ) : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={byStatusData} margin={{ top: 5, right: 10, bottom: 0, left: -20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e2622" vertical={false} />
+                <XAxis dataKey="name" tick={{ fill: '#6b7872', fontSize: 10 }} axisLine={{ stroke: '#1e2622' }} tickLine={false} />
+                <YAxis tick={{ fill: '#6b7872', fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
+                <Bar dataKey="value" name="Calls" radius={[4, 4, 0, 0]}>
+                  {byStatusData.map((entry, i) => (
+                    <Cell key={i} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </div>
       </div>
 
-      {/* Calls by Status */}
-      {reports?.callsByStatus?.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-          <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Calls by Status</h2>
-          <div className="flex flex-wrap gap-3">
-            {reports.callsByStatus.map((item) => (
-              <div key={item.status} className="rounded-lg border border-gray-200 dark:border-gray-700 px-4 py-2">
-                <span className="text-sm font-medium capitalize text-gray-600 dark:text-gray-300">{item.status}</span>
-                <span className="ml-2 text-lg font-bold text-gray-900 dark:text-white">{item.count}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Calls by Agent */}
-      {reports?.callsByAgent?.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-          <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Calls by Agent</h2>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-700">
-                <th className="px-4 py-2 text-left font-medium text-gray-500 dark:text-gray-400">Agent</th>
-                <th className="px-4 py-2 text-right font-medium text-gray-500 dark:text-gray-400">Calls</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reports.callsByAgent.map((item) => (
-                <tr key={item.agentUsername} className="border-b border-gray-100 dark:border-gray-700/50">
-                  <td className="px-4 py-2 text-gray-900 dark:text-white">{item.agentUsername || 'Unassigned'}</td>
-                  <td className="px-4 py-2 text-right font-medium text-gray-900 dark:text-white">{item.callCount}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Agent Cards */}
-      {metrics?.agents?.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm">
-          <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">All Agents</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {metrics.agents.map((agent) => (
-              <div key={agent.id} className="rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-telnyx-green text-sm font-semibold text-white">
-                    {agent.firstName?.[0]}{agent.lastName?.[0]}
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-medium text-gray-900 dark:text-white">{agent.firstName} {agent.lastName}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">@{agent.username}</p>
-                  </div>
-                  <span className={`h-3 w-3 rounded-full ${statusColor(agent.status)}`} title={agent.status} />
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Queue:</span>
-                    <span className="ml-1 text-gray-900 dark:text-white">{agent.assignedQueue || '-'}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Priority:</span>
-                    <span className="ml-1 text-gray-900 dark:text-white">{agent.routingPriority}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Role:</span>
-                    <span className="ml-1 text-gray-900 dark:text-white capitalize">{agent.role}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Status:</span>
-                    <span className="ml-1 text-gray-900 dark:text-white capitalize">{agent.status}</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* ── Agent Leaderboard + Hourly Heatmap ──────────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <AgentLeaderboard agents={summary?.agentPerformance} />
+        {hourly && hourly.length > 0 && <HourlyHeatmap data={hourly} />}
+      </div>
     </div>
   );
 }

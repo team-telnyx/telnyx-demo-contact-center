@@ -68,10 +68,10 @@ const talkTrackUpdateSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
-function calcOverallScore(categoryScores) {
+function calcOverallScore(categoryScores: Record<string, number | null | undefined>) {
   const vals = CATEGORIES.map(c => categoryScores[c]).filter(v => v != null);
   if (vals.length === 0) return 0;
-  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const avg = vals.reduce((a: number, b: any) => a + b, 0) / vals.length;
   return Math.round((avg / 5) * 100); // 1-5 → 0-100
 }
 
@@ -272,15 +272,15 @@ export function createCoachingRouter(models: any) {
 
       // Average overall score
       const avgScore = Math.round(
-        scorecards.reduce((sum, s) => sum + s.overallScore, 0) / scorecards.length
+        scorecards.reduce((sum: number, s: any) => sum + s.overallScore, 0) / scorecards.length
       );
 
       // Category averages
-      const categoryAverages = {};
+      const categoryAverages: Record<string, number | null> = {};
       for (const cat of CATEGORIES) {
-        const vals = scorecards.map(s => s.categoryScores?.[cat]).filter(v => v != null);
+        const vals = scorecards.map((s: any) => s.categoryScores?.[cat]).filter((v: any) => v != null);
         categoryAverages[cat] = vals.length > 0
-          ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 20) // 1-5 → 0-100
+          ? Math.round((vals.reduce((a: number, b: any) => a + b, 0) / vals.length) * 20) // 1-5 → 0-100
           : null;
       }
 
@@ -288,8 +288,8 @@ export function createCoachingRouter(models: any) {
       const mid = Math.floor(scorecards.length / 2);
       const firstHalf = scorecards.slice(0, mid);
       const secondHalf = scorecards.slice(mid);
-      const firstAvg = firstHalf.reduce((s, c) => s + c.overallScore, 0) / (firstHalf.length || 1);
-      const secondAvg = secondHalf.reduce((s, c) => s + c.overallScore, 0) / (secondHalf.length || 1);
+      const firstAvg = firstHalf.reduce((s: number, c: any) => s + c.overallScore, 0) / (firstHalf.length || 1);
+      const secondAvg = secondHalf.reduce((s: number, c: any) => s + c.overallScore, 0) / (secondHalf.length || 1);
       const trend = secondAvg > firstAvg + 3 ? 'improving' : secondAvg < firstAvg - 3 ? 'declining' : 'stable';
 
       // Recent 5 scorecards
@@ -301,14 +301,14 @@ export function createCoachingRouter(models: any) {
         .sort((a, b) => Number(a[1]) - Number(b[1]));
 
       const recommendations = [];
-      const catLabels = {
+      const catLabels: Record<string, string> = {
         greeting: 'Greeting & Opening',
         productKnowledge: 'Product Knowledge',
         resolution: 'Issue Resolution',
         communication: 'Communication Skills',
         compliance: 'Compliance & Procedure',
       };
-      const catTips = {
+      const catTips: Record<string, string> = {
         greeting: 'Focus on warm, professional greetings. Practice standard opening scripts and ensure caller feels welcomed.',
         productKnowledge: 'Review product documentation regularly. Shadow product experts and use knowledge base resources.',
         resolution: 'Work on first-call resolution techniques. Practice active listening and confirming customer understanding.',

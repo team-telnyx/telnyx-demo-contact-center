@@ -29,6 +29,9 @@ import {
   Activity,
   Circle,
   LogOut,
+  Sparkles,
+  Zap,
+  Star,
 } from 'lucide-react';
 
 const ALLOWED_ROLES = ['admin', 'supervisor'];
@@ -92,9 +95,12 @@ export default function AgentsPage() {
   const [drawerRecentCalls, setDrawerRecentCalls] = useState<any[]>([]);
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [forceStatusAgentId, setForceStatusAgentId] = useState<any>(null);
+  const [editingSkills, setEditingSkills] = useState<any>(null); // agentId or null
+  const [skillDraft, setSkillDraft] = useState({ name: '', level: 3 });
+  const [savingSkills, setSavingSkills] = useState(false);
   const { on } = useSocket();
   const { addToast } = useToast();
-  const menuRefs = useRef({});
+  const menuRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Role gate — only admin / supervisor may view this page.
   useEffect(() => {
@@ -120,7 +126,7 @@ export default function AgentsPage() {
 
   useEffect(() => {
     if (!isAllowed) return undefined;
-    const cleanups = [];
+    const cleanups: (() => void)[] = [];
     // Existing: agent:status for status changes
     cleanups.push(on('agent:status', (data) => {
       setAgents((prev) => prev.map((a) => a.id === data.agentId ? { ...a, status: data.status, lastSeenAt: new Date().toISOString() } : a));
@@ -147,8 +153,8 @@ export default function AgentsPage() {
 
   // Close dropdown when clicking outside
   useEffect(() => {
-    function handleClick(e) {
-      if (openMenuId && menuRefs.current[openMenuId] && !menuRefs.current[openMenuId].contains(e.target)) {
+    function handleClick(e: MouseEvent) {
+      if (openMenuId && menuRefs.current[openMenuId] && !menuRefs.current[openMenuId].contains(e.target as Node)) {
         setOpenMenuId(null);
       }
     }
@@ -159,7 +165,7 @@ export default function AgentsPage() {
   // Close force status dropdown on outside click
   useEffect(() => {
     if (!forceStatusAgentId) return;
-    function handleClick(e) {
+    function handleClick(e: MouseEvent) {
       const el = (e.target as HTMLElement).closest('[data-force-status-menu]');
       if (!el) setForceStatusAgentId(null);
     }
@@ -216,6 +222,39 @@ export default function AgentsPage() {
       await api.patch(`/agents/${agentId}`, { queues: queueList });
       setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, queues: queueList } : a)));
     } catch (err: any) { console.error('Failed to update agent queues', err); }
+  }
+
+  async function updateAgentSkills(agentId, skills) {
+    setSavingSkills(true);
+    try {
+      const updated = await api.patch(`/agents/${agentId}/skills`, { skills });
+      setAgents((prev) => prev.map((a) => (a.id === agentId ? { ...a, skills } : a)));
+      addToast('Skills updated successfully', 'success');
+    } catch (err: any) {
+      console.error('Failed to update agent skills', err);
+      addToast('Failed to update skills', 'error');
+    } finally {
+      setSavingSkills(false);
+    }
+  }
+
+  function addSkillToAgent(agentId) {
+    const agent = agents.find((a) => a.id === agentId);
+    if (!agent) return;
+    const currentSkills = Array.isArray(agent.skills) ? agent.skills : [];
+    if (!skillDraft.name.trim()) return;
+    if (currentSkills.some((s) => s.name === skillDraft.name.trim())) return;
+    const newSkills = [...currentSkills, { name: skillDraft.name.trim(), level: Number(skillDraft.level) || 1 }];
+    updateAgentSkills(agentId, newSkills);
+    setSkillDraft({ name: '', level: 3 });
+  }
+
+  function removeSkillFromAgent(agentId, skillName) {
+    const agent = agents.find((a) => a.id === agentId);
+    if (!agent) return;
+    const currentSkills = Array.isArray(agent.skills) ? agent.skills : [];
+    const newSkills = currentSkills.filter((s) => s.name !== skillName);
+    updateAgentSkills(agentId, newSkills);
   }
 
   async function toggleActive(agentId, active) {
@@ -690,6 +729,82 @@ export default function AgentsPage() {
                     className={`ml-auto text-xs bg-tx-s3 border border-tx-bdefault rounded-lg px-2.5 py-1.5 w-64 text-tx-tp placeholder-tx-tt focus:outline-none focus:border-tx-green/60 focus:shadow-[0_0_0_3px_rgba(0,192,139,0.08)] transition-all ${!isActive ? 'cursor-not-allowed opacity-50' : ''}`}
                     onKeyDown={(e) => { if (e.key === 'Enter') { const t = e.target as HTMLInputElement; updateQueues(agent.id, t.value); t.value = ''; } }}
                   />
+                </div>
+
+                {/* ── Skills section ────────────────────────────────────── */}
+                <div className="mt-3 pt-3 border-t border-tx-bdefault">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Sparkles className="w-3 h-3 text-tx-citron" />
+                    <span className="text-[10px] font-bold text-tx-tt uppercase tracking-widest">Skills</span>
+                    <span className="text-[10px] text-tx-tt tnum ml-1">{Array.isArray(agent.skills) ? agent.skills.length : 0}</span>
+                    {isAdmin && isActive && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setEditingSkills(editingSkills === agent.id ? null : agent.id); }}
+                        className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-tx-green hover:text-tx-green-light transition-colors"
+                      >
+                        {editingSkills === agent.id ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                        {editingSkills === agent.id ? 'Close' : 'Edit'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(!agent.skills || agent.skills.length === 0) && (
+                      <span className="text-[11px] text-tx-tt italic">No skills defined</span>
+                    )}
+                    {(agent.skills || []).map((skill) => (
+                      <span
+                        key={skill.name}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border bg-tx-citron/10 text-tx-citron border-tx-citron/20"
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        {skill.name}
+                        <span className="text-tx-citron/60 text-[9px] tnum flex items-center gap-0.5">
+                          {Array.from({ length: 5 }, (_, idx) => (
+                            <Star
+                              key={idx}
+                              className={`w-2 h-2 ${idx < skill.level ? 'fill-tx-citron text-tx-citron' : 'text-tx-bdefault'}`}
+                            />
+                          ))}
+                        </span>
+                        {editingSkills === agent.id && isAdmin && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); removeSkillFromAgent(agent.id, skill.name); }}
+                            className="text-tx-ts hover:text-tx-red transition-colors"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  {editingSkills === agent.id && isAdmin && (
+                    <div className="flex gap-2 mt-2">
+                      <input
+                        type="text"
+                        value={skillDraft.name}
+                        onChange={(e) => setSkillDraft((d) => ({ ...d, name: e.target.value }))}
+                        placeholder="Skill name (e.g. billing)"
+                        className="flex-1 text-xs bg-tx-s3 border border-tx-bdefault rounded-lg px-2.5 py-1.5 text-tx-tp placeholder-tx-tt focus:outline-none focus:border-tx-citron/40"
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); addSkillToAgent(agent.id); } }}
+                      />
+                      <select
+                        value={skillDraft.level}
+                        onChange={(e) => setSkillDraft((d) => ({ ...d, level: Number(e.target.value) }))}
+                        className="bg-tx-s3 border border-tx-bdefault rounded-lg px-2 py-1.5 text-xs text-tx-tp focus:outline-none focus:border-tx-citron/40 appearance-none"
+                      >
+                        {[1, 2, 3, 4, 5].map((l) => (
+                          <option key={l} value={l} className="bg-tx-s1">L{l}</option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); addSkillToAgent(agent.id); }}
+                        disabled={savingSkills}
+                        className="px-3 py-1.5 rounded-lg bg-tx-citron/15 border border-tx-citron/25 text-tx-citron text-[11px] font-semibold hover:bg-tx-citron/25 active:scale-[0.97] transition-all disabled:opacity-50"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
                 </div>
               </motion.div>
             );

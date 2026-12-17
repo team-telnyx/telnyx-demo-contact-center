@@ -28,11 +28,15 @@ const createSchema = z.object({
   priority: z.number().int().min(0).max(999).optional(),
   active: z.boolean().optional(),
   musicOnHoldUrl: z.string().url().optional().or(z.literal('')),
+  announcementIntervalSeconds: z.number().int().min(5).max(300).optional(),
   maxQueueSize: z.number().int().min(0).optional(),
   overflowAction: z.enum(['voicemail', 'callback', 'hangup', 'transfer']).optional(),
   overflowTarget: z.string().optional(),
   required_XqSkls: z.array(skillSchema).optional(),
-  metadata: z.record(z.any()).optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
+  sendPostCallSms: z.boolean().optional(),
+  voicemailNotifySms: z.string().optional(),
+  voicemailNotifyEmail: z.string().email().optional().or(z.literal('')),
 });
 
 const updateSchema = createSchema.partial();
@@ -52,7 +56,7 @@ export function createQueuesRouter(models: any) {
         order: [['priority', 'ASC'], ['name', 'ASC']],
       });
       const liveDepth = await getQueueStatus();
-      const rows = queues.map((q) => {
+      const rows = queues.map((q: any) => {
         const plain = q.get({ plain: true });
         const live = liveDepth[plain.name] || { depth: 0, oldestWaitMs: 0 };
         return { ...plain, depth: live.depth, oldestWaitMs: live.oldestWaitMs };
@@ -92,13 +96,14 @@ export function createQueuesRouter(models: any) {
     try {
       const data = createSchema.parse(req.body);
       if (data.musicOnHoldUrl === '') delete data.musicOnHoldUrl;
+      if (data.voicemailNotifyEmail === '') delete data.voicemailNotifyEmail;
       const queue = await models.Queue.create(data);
       logger.info({ queueId: queue.id, name: queue.name }, 'Queue created');
       emitQueueCreated(queue.get({ plain: true }));
       res.status(201).json(queue);
     } catch (err) {
       if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues });
-      if (err.name === 'SequelizeUniqueConstraintError') {
+      if ((err as any).name === 'SequelizeUniqueConstraintError') {
         return res.status(409).json({ error: 'Queue name must be unique' });
       }
       next(err);
@@ -110,6 +115,7 @@ export function createQueuesRouter(models: any) {
     try {
       const data = updateSchema.parse(req.body);
       if (data.musicOnHoldUrl === '') delete data.musicOnHoldUrl;
+      if (data.voicemailNotifyEmail === '') delete data.voicemailNotifyEmail;
       const queue = await models.Queue.findByPk((req.params as any).id);
       if (!queue) return res.status(404).json({ error: 'Queue not found' });
       await queue.update(data);

@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { loadEnv } from '../config/env.js';
 
 export function authMiddleware(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
@@ -8,7 +9,8 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
   }
   const token = header.slice(7);
   try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET!) as any;
+    const env = loadEnv();
+    req.user = jwt.verify(token, env.JWT_SECRET) as any;
     next();
   } catch (err: any) {
     if (err.name === 'TokenExpiredError') {

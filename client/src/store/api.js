@@ -31,7 +31,7 @@ export const api = createApi({
   baseQuery,
   refetchOnFocus: true,
   refetchOnReconnect: true,
-  tagTypes: ['Agents', 'QueueCalls', 'Conversations', 'Messages', 'CallHistory', 'MyNumbers', 'IvrFlows', 'Recordings', 'AdminUsers', 'AdminMetrics', 'AdminReports', 'AdminSettings', 'AudioFiles'],
+  tagTypes: ['Agents', 'QueueCalls', 'Conversations', 'Messages', 'CallHistory', 'MyNumbers', 'IvrFlows', 'Recordings', 'AdminUsers', 'AdminMetrics', 'AdminReports', 'AdminSettings', 'AudioFiles', 'LiveAgents'],
   endpoints: (builder) => ({
     // Agents
     getAgents: builder.query({
@@ -232,6 +232,45 @@ export const api = createApi({
       providesTags: ['AdminReports'],
     }),
 
+    // Live Agent Wall
+    getLiveAgents: builder.query({
+      query: () => '/admin/live/agents',
+      providesTags: ['LiveAgents'],
+    }),
+
+    // Supervisor call control
+    supervisorMonitor: builder.mutation({
+      query: (agentUsername) => ({
+        url: `/admin/live/monitor/${agentUsername}`,
+        method: 'POST',
+      }),
+      invalidatesTags: ['LiveAgents'],
+    }),
+    supervisorWhisper: builder.mutation({
+      query: (agentUsername) => ({
+        url: `/admin/live/whisper/${agentUsername}`,
+        method: 'POST',
+      }),
+      invalidatesTags: ['LiveAgents'],
+    }),
+    supervisorBarge: builder.mutation({
+      query: (agentUsername) => ({
+        url: `/admin/live/barge/${agentUsername}`,
+        method: 'POST',
+      }),
+      invalidatesTags: ['LiveAgents'],
+    }),
+    supervisorLeave: builder.mutation({
+      query: () => ({
+        url: '/admin/live/leave',
+        method: 'POST',
+      }),
+      invalidatesTags: ['LiveAgents'],
+    }),
+    getSupervisorState: builder.query({
+      query: () => '/admin/live/supervisor-state',
+    }),
+
     // Audio Files
     getAudioFiles: builder.query({
       query: () => '/audio',
@@ -392,6 +431,12 @@ export const {
   useGetVoicesQuery,
   useGetMessagingNumbersQuery,
   useGetRecordingsQuery,
+  useGetLiveAgentsQuery,
+  useSupervisorMonitorMutation,
+  useSupervisorWhisperMutation,
+  useSupervisorBargeMutation,
+  useSupervisorLeaveMutation,
+  useGetSupervisorStateQuery,
   useGetCallEventsQuery,
   useDeleteRecordingMutation,
 } = api;

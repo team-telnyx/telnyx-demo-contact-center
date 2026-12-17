@@ -14,8 +14,8 @@ import { requireRole } from '../middleware/auth.js';
  * @param {string[]} digits - array of DTMF digits to feed into gather nodes
  * @returns {object[]} execution path
  */
-function simulateFlow(flow, digits) {
-  const adj = {};
+function simulateFlow(flow: { nodes: any[]; edges: any[] }, digits: string[]) {
+  const adj: Record<string, any[]> = {};
   for (const node of flow.nodes) {
     adj[node.id] = [];
   }
@@ -25,7 +25,7 @@ function simulateFlow(flow, digits) {
   }
 
   // Find entry node (answer or first)
-  let current = flow.nodes.find((n) => n.type === 'answer') || flow.nodes[0];
+  let current = flow.nodes.find((n: any) => n.type === 'answer') || flow.nodes[0];
   if (!current) return [];
 
   const path = [];
@@ -63,7 +63,7 @@ function simulateFlow(flow, digits) {
         // Advance to next via default edge
         {
           const edges = adj[current.id] || [];
-          const defaultEdge = edges.find((e) => !e.sourceHandle) || edges[0];
+          const defaultEdge = edges.find((e: any) => !e.sourceHandle) || edges[0];
           if (defaultEdge) nextNodeId = defaultEdge.target;
         }
         break;
@@ -74,7 +74,7 @@ function simulateFlow(flow, digits) {
         // Advance to next via default edge
         {
           const edges = adj[current.id] || [];
-          const defaultEdge = edges.find((e) => !e.sourceHandle) || edges[0];
+          const defaultEdge = edges.find((e: any) => !e.sourceHandle) || edges[0];
           if (defaultEdge) nextNodeId = defaultEdge.target;
         }
         break;
@@ -87,12 +87,12 @@ function simulateFlow(flow, digits) {
         if (digit !== null) {
           step.gatherResult = digit;
           const edges = adj[current.id] || [];
-          const match = edges.find((e) => e.sourceHandle === digit);
+          const match = edges.find((e: any) => e.sourceHandle === digit);
           if (match) {
             nextNodeId = match.target;
           } else {
             // No matching edge — try default
-            const defaultEdge = edges.find((e) => !e.sourceHandle) || edges[0];
+            const defaultEdge = edges.find((e: any) => !e.sourceHandle) || edges[0];
             if (defaultEdge) nextNodeId = defaultEdge.target;
           }
         } else {
@@ -120,7 +120,7 @@ function simulateFlow(flow, digits) {
         // Advance to next
         {
           const edges = adj[current.id] || [];
-          const defaultEdge = edges.find((e) => !e.sourceHandle) || edges[0];
+          const defaultEdge = edges.find((e: any) => !e.sourceHandle) || edges[0];
           if (defaultEdge) nextNodeId = defaultEdge.target;
         }
         break;
@@ -141,7 +141,7 @@ function simulateFlow(flow, digits) {
 
     // Move to next node
     if (nextNodeId) {
-      current = flow.nodes.find((n) => n.id === nextNodeId) || null;
+      current = flow.nodes.find((n: any) => n.id === nextNodeId) || null;
     } else {
       break;
     }
@@ -189,7 +189,7 @@ export function createIvrRouter(models: any) {
     nodes: z.array(z.object({
       id: z.string(),
       type: z.enum(['answer', 'speak', 'gather', 'enqueue', 'transfer', 'record', 'hangup']),
-      data: z.record(z.any()),
+      data: z.record(z.string(), z.any()),
       position: z.object({ x: z.number(), y: z.number() }).optional(),
     })),
     edges: z.array(z.object({

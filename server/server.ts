@@ -30,6 +30,8 @@ import { createSmsRouter } from './routes/sms.js';
 import { createSmsTemplatesRouter } from './routes/sms-templates.js';
 import { createScheduledSmsRouter, initScheduledSmsReaper, stopScheduledSmsReaper } from './routes/scheduled-sms.js';
 import { createCoachingRouter } from './routes/coaching.js';
+import { createKnowledgeRouter } from './routes/knowledge.js';
+import { createQmRouter } from './routes/qm.js';
 import { createWorkflowsRouter } from './routes/workflows.js';
 import { registerWorkflowTriggers } from './routes/workflows.js';
 import { createRecordingsRouter } from './routes/recordings.js';
@@ -61,13 +63,21 @@ async function main() {
     process.exit(1);
   }
 
-  // Sync in all environments — safe with alter (preserves data) and ensures
-  // tables are created on first deploy without needing to toggle NODE_ENV.
-  await sequelize.sync({ alter: true });
-  logger.info('Database synced (alter)');
+  // In development: sync() creates tables if missing (no data loss).
+  // In production: run migrations manually — never auto-alter schema.
+  if (env.NODE_ENV === 'development') {
+    await sequelize.sync();
+    logger.info('Database synced (development mode — tables created if missing)');
+  } else {
+    logger.info('Production mode — skipping schema sync. Run migrations manually: npx sequelize-cli db:migrate');
+  }
 
-  initTelnyx(env.TELNYX_API_KEY);
-  logger.info('Telnyx SDK initialised');
+  try {
+    initTelnyx(env.TELNYX_API_KEY);
+    logger.info('Telnyx SDK initialised');
+  } catch (err) {
+    logger.warn({ err: (err as Error)?.message }, 'Telnyx SDK init failed — SMS/calling features disabled.');
+  }
 
   initAcd(models);
   startQueueReaper();
@@ -85,7 +95,9 @@ async function main() {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+        scriptSrc: env.NODE_ENV === 'development'
+          ? ["'self'", "'unsafe-inline'", "'unsafe-eval'"]
+          : ["'self'", "'unsafe-inline'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
         connectSrc: ["'self'", "wss:", "ws:", "https://api.telnyx.com", "https://wss.telnyx.com"],
@@ -133,9 +145,10 @@ async function main() {
     },
   }));
 
-  const authLimiter    = rateLimit({ windowMs: 15 * 60 * 1000, max: 20,  standardHeaders: true, legacyHeaders: false });
-  const webhookLimiter = rateLimit({ windowMs: 60 * 1000,      max: 500, standardHeaders: true, legacyHeaders: false });
-  const apiLimiter     = rateLimit({ windowMs: 60 * 1000,      max: 200, standardHeaders: true, legacyHeaders: false });
+  const authLimiter        = rateLimit({ windowMs: 15 * 60 * 1000, max: 20,  standardHeaders: true, legacyHeaders: false });
+  const webhookLimiter     = rateLimit({ windowMs: 60 * 1000,      max: 500, standardHeaders: true, legacyHeaders: false });
+  const internalWebhookLimiter = rateLimit({ windowMs: 60 * 1000,  max: 200, standardHeaders: true, legacyHeaders: false });
+  const apiLimiter         = rateLimit({ windowMs: 60 * 1000,      max: 200, standardHeaders: true, legacyHeaders: false });
 
   app.get('/health', (_req: express.Request, res: express.Response) =>
     res.json({
@@ -145,7 +158,7 @@ async function main() {
     }),
   );
 
-  app.use('/api/webhooks', webhookLimiter, createWebhookRouter(models));
+  app.use('/api/webhooks', webhookLimiter, createWebhookRouter(models, internalWebhookLimiter));
   app.use('/api/auth', authLimiter, createAuthRouter(models));
 
   const { publicRouter: chatPublicRouter, agentRouter: chatAgentRouter } = createChatRouter(models);
@@ -173,6 +186,8 @@ async function main() {
   apiRouter.use('/sms-templates', createSmsTemplatesRouter(models));
   apiRouter.use('/scheduled-sms', createScheduledSmsRouter(models));
   apiRouter.use('/coaching', createCoachingRouter(models));
+  apiRouter.use('/knowledge', createKnowledgeRouter(models));
+  apiRouter.use('/qm', createQmRouter(models));
   apiRouter.use('/workflows', createWorkflowsRouter(models));
   apiRouter.use('/recordings', createRecordingsRouter(models));
 
@@ -182,7 +197,7 @@ async function main() {
 
   app.use('/api', apiLimiter, apiRouter);
 
-  logger.info('Routes registered: auth, webhooks, agents, ivr, history, voice, analytics, canned-responses, agent-assist, wallboard, chat, queues, dispositions, contacts, internal-chat, internal-calling, numbers, sms, sms-templates, scheduled-sms, recordings, coaching, workflows');
+  logger.info('Routes registered: auth, webhooks, agents, ivr, history, voice, analytics, canned-responses, agent-assist, wallboard, chat, queues, dispositions, contacts, internal-chat, internal-calling, numbers, sms, sms-templates, scheduled-sms, recordings, coaching, workflows, knowledge, qm');
 
   app.use(errorHandler);
 

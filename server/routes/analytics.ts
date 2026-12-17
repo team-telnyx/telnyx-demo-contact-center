@@ -24,7 +24,7 @@ export function createAnalyticsRouter(models: any) {
   router.use(requireRole('admin', 'supervisor'));
 
   // ── Helper: proxy a request to the Telnyx Usage Reports API ────────────
-  async function telnyxUsageFetch(path, query, apiKey) {
+  async function telnyxUsageFetch(path: string, query: Record<string, string | undefined>, apiKey: string) {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined && v !== null && v !== '') {
@@ -44,7 +44,7 @@ export function createAnalyticsRouter(models: any) {
     return res.json();
   }
 
-  function getApiKey(req) {
+  function getApiKey(req: any) {
     // Try env first, then fall back to whatever was configured
     return process.env.TELNYX_API_KEY;
   }
@@ -208,7 +208,7 @@ export function createAnalyticsRouter(models: any) {
       });
 
       // Enrich agent data with names
-      const agentIds = agentPerf.map(a => a.agentId).filter(Boolean);
+      const agentIds = agentPerf.map((a: any) => a.agentId).filter(Boolean);
       const agents = agentIds.length
         ? await models.Agent.findAll({
             where: { id: { [Op.in]: agentIds } },
@@ -216,9 +216,9 @@ export function createAnalyticsRouter(models: any) {
           })
         : [];
 
-      const agentMap = new Map<string, any>(agents.map(a => [a.id, a]));
+      const agentMap = new Map<string, any>(agents.map((a: any) => [a.id, a]));
 
-      const agentPerformance = agentPerf.map(ap => {
+      const agentPerformance = agentPerf.map((ap: any) => {
         const agent = agentMap.get(ap.agentId);
         return {
           agentId: ap.agentId,
@@ -249,20 +249,176 @@ export function createAnalyticsRouter(models: any) {
           ? Math.round(((totalCalls - prevTotalCalls) / prevTotalCalls) * 100)
           : (totalCalls > 0 ? 100 : 0),
         avgHandleTime,
-        byDirection: byDirection.reduce((acc, r) => {
+        byDirection: byDirection.reduce((acc: Record<string, number>, r: any) => {
           acc[r.direction] = parseInt(r.count, 10);
           return acc;
         }, {}),
-        byStatus: byStatus.reduce((acc, r) => {
+        byStatus: byStatus.reduce((acc: Record<string, number>, r: any) => {
           acc[r.status] = parseInt(r.count, 10);
           return acc;
         }, {}),
         agentPerformance,
-        dailyVolume: dailyVolume.map(d => ({
+        dailyVolume: dailyVolume.map((d: any) => ({
           date: d.date,
           count: parseInt(d.count, 10),
         })),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ── GET /api/analytics/hourly-volume ──────────────────────────────────
+  // Returns hourly call counts for the given period (for heatmap viz)
+  router.get('/hourly-volume', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      let { period = 'today' } = (req.query as any);
+
+      const periodAliases: Record<string, string> = {
+        last_1_weeks: 'week',
+        last_30_days: 'last_30',
+        last_1_months: 'month',
+      };
+      if (periodAliases[period]) period = periodAliases[period];
+
+      const now = new Date();
+      let startDate: Date;
+
+      switch (period) {
+        case 'today':
+          startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          break;
+        case 'week':
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 7);
+          startDate.setHours(0, 0, 0, 0);
+          break;
+        case 'month':
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          break;
+        case 'last_30':
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 30);
+          startDate.setHours(0, 0, 0, 0);
+          break;
+        default:
+          startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      }
+
+      const where = { startedAt: { [Op.gte]: startDate } };
+
+      // Extract hour from startedAt and count
+      const hourlyData = await models.CallRecord.findAll({
+        attributes: [
+          [fn('EXTRACT', literal('HOUR FROM "startedAt"')), 'hour'],
+          [fn('COUNT', col('id')), 'count'],
+        ],
+        where,
+        group: [fn('EXTRACT', literal('HOUR FROM "startedAt"'))],
+        order: [[fn('EXTRACT', literal('HOUR FROM "startedAt"')), 'ASC']],
+        raw: true,
+      });
+
+      // Fill all 24 hours (0-23) even if no calls
+      const hourMap = new Map<number, number>();
+      for (const row of hourlyData) {
+        hourMap.set(parseInt(row.hour, 10), parseInt(row.count, 10));
+      }
+      const result = Array.from({ length: 24 }, (_, h) => ({
+        hour: h,
+        count: hourMap.get(h) || 0,
+      }));
+
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ── GET /api/analytics/sla ─────────────────────────────────────────────
+  // Returns SLA tracking: compares queue.slaTargetSeconds vs actual wait times
+  router.get('/sla', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      let { period = 'today' } = (req.query as any);
+
+      const periodAliases: Record<string, string> = {
+        last_1_weeks: 'week',
+        last_30_days: 'last_30',
+        last_1_months: 'month',
+      };
+      if (periodAliases[period]) period = periodAliases[period];
+
+      const now = new Date();
+      let startDate: Date;
+
+      switch (period) {
+        case 'today':
+          startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          break;
+        case 'week':
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 7);
+          startDate.setHours(0, 0, 0, 0);
+          break;
+        case 'month':
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          break;
+        case 'last_30':
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 30);
+          startDate.setHours(0, 0, 0, 0);
+          break;
+        default:
+          startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      }
+
+      const where = { startedAt: { [Op.gte]: startDate } };
+
+      // Get all calls with timeToAnswer data
+      const calls = await models.CallRecord.findAll({
+        attributes: ['queueName', 'timeToAnswer', 'answeredWithinSla', 'status'],
+        where: { ...where, timeToAnswer: { [Op.ne]: null } },
+        raw: true,
+      });
+
+      // Group by queue and compute SLA stats
+      const byQueue: Record<string, { total: number; withinSla: number; avgWait: number; waits: number[] }> = {};
+      for (const call of calls) {
+        const qn = call.queueName || 'direct';
+        if (!byQueue[qn]) byQueue[qn] = { total: 0, withinSla: 0, avgWait: 0, waits: [] };
+        byQueue[qn].total++;
+        if (call.answeredWithinSla) byQueue[qn].withinSla++;
+        byQueue[qn].waits.push(call.timeToAnswer || 0);
+      }
+
+      // Load queue configs for SLA targets
+      const queueNames = Object.keys(byQueue);
+      const queues = queueNames.length
+        ? await models.Queue.findAll({ where: { name: { [Op.in]: queueNames } } })
+        : [];
+      const queueSlaMap = new Map<string, number>();
+      for (const q of queues) {
+        queueSlaMap.set(q.name, q.slaTargetSeconds || 20);
+      }
+
+      const slaResults = Object.entries(byQueue).map(([queueName, data]) => {
+        const slaTarget = queueSlaMap.get(queueName) || 20;
+        const slaPct = data.total > 0 ? Math.round((data.withinSla / data.total) * 100) : 0;
+        const avgWait = data.waits.length
+          ? Math.round(data.waits.reduce((a, b) => a + b, 0) / data.waits.length)
+          : 0;
+        return {
+          queueName,
+          slaTargetSeconds: slaTarget,
+          avgWaitSeconds: avgWait,
+          slaPct,
+          totalCalls: data.total,
+          withinSla: data.withinSla,
+          meetsSla: slaPct >= 80,
+        };
+      });
+
+      res.json(slaResults);
     } catch (err) {
       next(err);
     }

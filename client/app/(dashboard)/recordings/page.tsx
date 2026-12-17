@@ -297,13 +297,61 @@ function DetailPanel({ recording, onClose, onPlay, onDelete }) {
   const [detail, setDetail] = useState<any>(null);
   const [detailLoading, setDetailLoading] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [activeTab, setActiveTab] = useState<'transcript' | 'summary'>('transcript');
+  const [summaryData, setSummaryData] = useState<any>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [transcriptData, setTranscriptData] = useState<any>(null);
+  const [transcriptLoading, setTranscriptLoading] = useState(false);
 
   useEffect(() => {
     if (!recording) return;
     setDetailLoading(true);
     setConfirmDelete(false);
+    setActiveTab('transcript');
+    setSummaryData(null);
+    setTranscriptData(null);
     api.get(`/recordings/${recording.id}`).then((d) => setDetail(d)).catch(() => setDetail(recording)).finally(() => setDetailLoading(false));
   }, [recording?.id]);
+
+  // Fetch transcript data when transcript tab is opened
+  useEffect(() => {
+    if (!recording || activeTab !== 'transcript' || transcriptData) return;
+    setTranscriptLoading(true);
+    api.get(`/recordings/${recording.id}/transcript`)
+      .then((d) => setTranscriptData(d))
+      .catch(() => setTranscriptData(null))
+      .finally(() => setTranscriptLoading(false));
+  }, [recording?.id, activeTab, transcriptData]);
+
+  // Fetch summary data when summary tab is opened
+  useEffect(() => {
+    if (!recording || activeTab !== 'summary' || summaryData) return;
+    setSummaryLoading(true);
+    api.get(`/recordings/${recording.id}/summary`)
+      .then((d) => setSummaryData(d))
+      .catch(() => setSummaryData(null))
+      .finally(() => setSummaryLoading(false));
+  }, [recording?.id, activeTab, summaryData]);
+
+  async function handleAnalyze() {
+    if (!recording) return;
+    setSummaryLoading(true);
+    try {
+      const res = await api.post(`/recordings/${recording.id}/analyze`);
+      setSummaryData(res);
+      // Poll for completion after a delay
+      setTimeout(async () => {
+        try {
+          const updated = await api.get(`/recordings/${recording.id}/summary`);
+          setSummaryData(updated);
+        } catch {}
+        setSummaryLoading(false);
+      }, 5000);
+    } catch (err: any) {
+      console.error('Failed to trigger analysis', err);
+      setSummaryLoading(false);
+    }
+  }
 
   if (!recording) return null;
   const data = detail || recording;
@@ -355,16 +403,119 @@ function DetailPanel({ recording, onClose, onPlay, onDelete }) {
               <div><h3 className="text-xs font-semibold text-tx-ts uppercase tracking-wider mb-2 flex items-center gap-1.5"><TagIcon className="w-3 h-3" /> Disposition</h3>
                 <span className="px-2.5 py-1 rounded-lg text-[11px] font-semibold uppercase tracking-wider inline-block" style={{ background: `${data.disposition.color}22`, color: data.disposition.color, border: `1px solid ${data.disposition.color}44` }}>{data.disposition.name}</span></div>
             )}
+            {/* Tabbed view: Transcript + AI Summary */}
             <div>
-              <h3 className="text-xs font-semibold text-tx-ts uppercase tracking-wider mb-2 flex items-center gap-1.5"><FileText className="w-3 h-3 text-tx-blue" /> Transcript</h3>
-              {transcript?.fullText ? (
-                <div className="bg-tx-s3 border border-tx-bdefault rounded-xl p-4 font-mono text-xs text-tx-ts max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">{transcript.fullText}</div>
-              ) : transcript?.segments?.length > 0 ? (
-                <div className="bg-tx-s3 border border-tx-bdefault rounded-xl p-4 max-h-48 overflow-y-auto space-y-1.5">
-                  {transcript.segments.map((seg, i) => <p key={i} className="text-xs"><span className="text-tx-green font-medium">{seg.speaker || 'Speaker'}:</span>{' '}<span className="text-tx-ts">{seg.text}</span></p>)}
-                </div>
-              ) : <p className="text-tx-ts text-xs">No transcript available for this call.</p>}
+              <div className="flex items-center gap-1 mb-3 border-b border-tx-bdefault pb-2">
+                <button
+                  onClick={() => setActiveTab('transcript')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${activeTab === 'transcript' ? 'bg-tx-blue/10 text-tx-blue border border-tx-blue/20' : 'text-tx-ts hover:text-tx-tp hover:bg-tx-s3 border border-transparent'}`}>
+                  <FileText className="w-3.5 h-3.5" /> Transcript
+                </button>
+                <button
+                  onClick={() => setActiveTab('summary')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${activeTab === 'summary' ? 'bg-tx-citron/10 text-tx-citron border border-tx-citron/20' : 'text-tx-ts hover:text-tx-tp hover:bg-tx-s3 border border transparent'}`}>
+                  <Sparkles className="w-3.5 h-3.5" /> AI Summary
+                </button>
+              </div>
+
+              {/* Transcript Tab */}
+              {activeTab === 'transcript' && (
+                transcriptLoading ? (
+                  <div className="flex items-center justify-center py-8"><Loader2 className="w-5 h-5 text-tx-blue animate-spin" /></div>
+                ) : transcriptData?.fullText ? (
+                  <div className="bg-tx-s3 border border-tx-bdefault rounded-xl p-4 font-mono text-xs text-tx-ts max-h-64 overflow-y-auto whitespace-pre-wrap leading-relaxed">{transcriptData.fullText}</div>
+                ) : transcriptData?.segments?.length > 0 ? (
+                  <div className="bg-tx-s3 border border-tx-bdefault rounded-xl p-4 max-h-64 overflow-y-auto space-y-1.5">
+                    {transcriptData.segments.map((seg: any, i: number) => (
+                      <p key={i} className="text-xs">
+                        <span className="text-tx-green font-medium">{seg.speaker || 'Speaker'}:</span>{' '}
+                        <span className="text-tx-ts">{seg.text}</span>
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-tx-ts text-xs">No transcript available for this call.</p>
+                )
+              )}
+
+              {/* AI Summary Tab */}
+              {activeTab === 'summary' && (
+                summaryLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="w-5 h-5 text-tx-citron animate-spin" />
+                    <span className="ml-2 text-xs text-tx-ts">Analyzing...</span>
+                  </div>
+                ) : summaryData?.status === 'complete' && summaryData.summary ? (
+                  <div className="space-y-3">
+                    {/* Summary */}
+                    {summaryData.summary && (
+                      <div>
+                        <h3 className="text-[10px] font-semibold text-tx-tt uppercase tracking-wider mb-1">Summary</h3>
+                        <p className="text-xs text-tx-ts leading-relaxed">{summaryData.summary}</p>
+                      </div>
+                    )}
+                    {/* Key Points */}
+                    {summaryData.keyPoints?.length > 0 && (
+                      <div>
+                        <h3 className="text-[10px] font-semibold text-tx-tt uppercase tracking-wider mb-1">Key Points</h3>
+                        <ul className="space-y-1">
+                          {summaryData.keyPoints.map((kp: string, i: number) => (
+                            <li key={i} className="text-xs text-tx-ts flex items-start gap-1.5">
+                              <span className="text-tx-green mt-0.5">&#8226;</span>{kp}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {/* Sentiment */}
+                    {summaryData.sentiment && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-semibold text-tx-tt uppercase">Sentiment</span>
+                        <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold uppercase tracking-wider ${summaryData.sentiment === 'positive' ? 'bg-tx-green/10 text-tx-green border-tx-green/20' : summaryData.sentiment === 'negative' ? 'bg-tx-red/10 text-tx-red border-tx-red/20' : 'bg-tx-s2 text-tx-ts border-tx-bdefault'}`}>{summaryData.sentiment}</span>
+                      </div>
+                    )}
+                    {/* Action Items */}
+                    {summaryData.actionItems?.length > 0 && (
+                      <div>
+                        <h3 className="text-[10px] font-semibold text-tx-tt uppercase tracking-wider mb-1">Action Items</h3>
+                        <ul className="space-y-1">
+                          {summaryData.actionItems.map((ai: string, i: number) => (
+                            <li key={i} className="text-xs text-tx-ts flex items-start gap-1.5">
+                              <CheckCircle2 className="w-3 h-3 text-tx-citron mt-0.5 shrink-0" /> {ai}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ) : summaryData?.status === 'analyzing' ? (
+                  <div className="text-center py-8">
+                    <Loader2 className="w-6 h-6 text-tx-citron animate-spin mx-auto mb-3" />
+                    <p className="text-xs text-tx-ts">Analysis in progress...</p>
+                  </div>
+                ) : summaryData?.status === 'pending' || !summaryData ? (
+                  <div className="text-center py-8">
+                    <Brain className="w-8 h-8 text-tx-tt mx-auto mb-3" />
+                    <p className="text-xs text-tx-ts mb-4">No AI summary available for this recording.</p>
+                    <button onClick={handleAnalyze}
+                      className="px-4 py-2 rounded-xl bg-tx-citron/15 border border-tx-citron/30 text-tx-citron text-xs font-semibold hover:bg-tx-citron/25 transition-colors flex items-center gap-2 mx-auto">
+                      <Sparkles className="w-3.5 h-3.5" /> Generate Summary
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-center py-8">
+                    <AlertTriangle className="w-6 h-6 text-tx-red mx-auto mb-2" />
+                    <p className="text-xs text-tx-red">Analysis failed. Try again.</p>
+                    <button onClick={handleAnalyze}
+                      className="mt-3 px-4 py-2 rounded-xl bg-tx-citron/15 border border-tx-citron/30 text-tx-citron text-xs font-semibold hover:bg-tx-citron/25 transition-colors flex items-center gap-2 mx-auto">
+                      <Sparkles className="w-3.5 h-3.5" /> Retry Analysis
+                    </button>
+                  </div>
+                )
+              )}
             </div>
+
+            {/* AI Case Notes (kept below tabs for backward compat) */}
             <div>
               <h3 className="text-xs font-semibold text-tx-ts uppercase tracking-wider mb-2 flex items-center gap-1.5"><Brain className="w-3 h-3 text-tx-citron" /> AI Case Notes
                 <span className={`text-[9px] font-semibold uppercase tracking-wider ml-auto ${data.caseNotesStatus === 'done' ? 'text-tx-green' : data.caseNotesStatus === 'generating' ? 'text-tx-blue' : data.caseNotesStatus === 'error' ? 'text-tx-red' : 'text-tx-ts'}`}>{data.caseNotesStatus || 'pending'}</span>
@@ -442,7 +593,7 @@ export default function RecordingsPage() {
   const [inlinePlayingId, setInlinePlayingId] = useState<string | null>(null);
   // 'local' = our DB; 'telnyx' = direct Telnyx /v2/recordings proxy
   const [source, setSource] = useState<'local' | 'telnyx'>('local');
-  const [summaryModal, setSummaryModal] = useState<{ id: string; loading: boolean; summary: string | null; error: string | null; notFound: boolean } | null>(null);
+  const [summaryModal, setSummaryModal] = useState<{ id: string; loading: boolean; summary: string | null; error: string | null; notFound: boolean; keyPoints: string[] | null; sentiment: string | null; actionItems: string[] | null; status: string | null } | null>(null);
   const { addToast } = useToast();
 
   // Listen for new recordings via Socket.IO
@@ -530,15 +681,24 @@ export default function RecordingsPage() {
 
   /* AI Summary fetch / generate */
   const openSummary = useCallback(async (recordingId: string) => {
-    setSummaryModal({ id: recordingId, loading: true, summary: null, error: null, notFound: false });
+    setSummaryModal({ id: recordingId, loading: true, summary: null, error: null, notFound: false, keyPoints: [], sentiment: null, actionItems: [], status: null });
     try {
       const res = await api.get(`/recordings/${recordingId}/summary`);
-      setSummaryModal({ id: recordingId, loading: false, summary: res.summary || res.text || JSON.stringify(res), error: null, notFound: false });
+      setSummaryModal({
+        id: recordingId, loading: false,
+        summary: res.summary || null,
+        error: null,
+        notFound: !res.summary,
+        keyPoints: res.keyPoints || [],
+        sentiment: res.sentiment || null,
+        actionItems: res.actionItems || [],
+        status: res.status || null,
+      });
     } catch (err: any) {
       if (err?.status === 404 || err?.data?.error?.includes('not found')) {
-        setSummaryModal({ id: recordingId, loading: false, summary: null, error: null, notFound: true });
+        setSummaryModal({ id: recordingId, loading: false, summary: null, error: null, notFound: true, keyPoints: [], sentiment: null, actionItems: [], status: 'pending' });
       } else {
-        setSummaryModal({ id: recordingId, loading: false, summary: null, error: err?.data?.error || err?.message || 'Failed to load summary', notFound: false });
+        setSummaryModal({ id: recordingId, loading: false, summary: null, error: err?.data?.error || err?.message || 'Failed to load summary', notFound: false, keyPoints: [], sentiment: null, actionItems: [], status: null });
       }
     }
   }, []);
@@ -546,10 +706,27 @@ export default function RecordingsPage() {
   const generateSummary = useCallback(async (recordingId: string) => {
     setSummaryModal((prev) => prev ? { ...prev, loading: true } : prev);
     try {
-      const res = await api.post(`/recordings/${recordingId}/summary`);
-      setSummaryModal({ id: recordingId, loading: false, summary: res.summary || res.text || JSON.stringify(res), error: null, notFound: false });
+      await api.post(`/recordings/${recordingId}/analyze`);
+      // Poll for completion
+      setTimeout(async () => {
+        try {
+          const res = await api.get(`/recordings/${recordingId}/summary`);
+          setSummaryModal({
+            id: recordingId, loading: false,
+            summary: res.summary || null,
+            error: null,
+            notFound: !res.summary,
+            keyPoints: res.keyPoints || [],
+            sentiment: res.sentiment || null,
+            actionItems: res.actionItems || [],
+            status: res.status || null,
+          });
+        } catch {
+          setSummaryModal((prev) => prev ? { ...prev, loading: false } : prev);
+        }
+      }, 5000);
     } catch (err: any) {
-      setSummaryModal((prev) => prev ? { ...prev, loading: false, error: err?.data?.error || err?.message || 'Failed to generate summary', notFound: false } : prev);
+      setSummaryModal((prev) => prev ? { ...prev, loading: false, error: err?.data?.error || err?.message || 'Failed to generate summary' } : prev);
     }
   }, []);
 
@@ -701,7 +878,7 @@ export default function RecordingsPage() {
         <div className="relative flex-1 min-w-[180px] max-w-[260px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-tx-tt" />
           <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search phone or name..."
+            placeholder="Search phone, name, or transcript..."
             className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-tx-s3 border border-tx-bdefault text-tx-ts text-xs placeholder:text-tx-tt focus:outline-none focus:border-tx-green/50" />
         </div>
         {activeFilterCount > 0 && (
@@ -921,8 +1098,43 @@ export default function RecordingsPage() {
                       </button>
                     </div>
                   ) : (
-                    <div className="prose prose-sm text-tx-tp max-w-none">
-                      <p className="text-sm text-tx-tp leading-relaxed whitespace-pre-wrap">{summaryModal.summary}</p>
+                    <div className="space-y-3">
+                      {summaryModal.summary && (
+                        <div>
+                          <h3 className="text-[10px] font-semibold text-tx-tt uppercase tracking-wider mb-1">Summary</h3>
+                          <p className="text-sm text-tx-tp leading-relaxed">{summaryModal.summary}</p>
+                        </div>
+                      )}
+                      {summaryModal.keyPoints?.length > 0 && (
+                        <div>
+                          <h3 className="text-[10px] font-semibold text-tx-tt uppercase tracking-wider mb-1">Key Points</h3>
+                          <ul className="space-y-1">
+                            {summaryModal.keyPoints.map((kp: string, i: number) => (
+                              <li key={i} className="text-sm text-tx-ts flex items-start gap-1.5">
+                                <span className="text-tx-green mt-0.5">&#8226;</span>{kp}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {summaryModal.sentiment && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-semibold text-tx-tt uppercase">Sentiment</span>
+                          <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold uppercase tracking-wider ${summaryModal.sentiment === 'positive' ? 'bg-tx-green/10 text-tx-green border-tx-green/20' : summaryModal.sentiment === 'negative' ? 'bg-tx-red/10 text-tx-red border-tx-red/20' : 'bg-tx-s2 text-tx-ts border-tx-bdefault'}`}>{summaryModal.sentiment}</span>
+                        </div>
+                      )}
+                      {summaryModal.actionItems?.length > 0 && (
+                        <div>
+                          <h3 className="text-[10px] font-semibold text-tx-tt uppercase tracking-wider mb-1">Action Items</h3>
+                          <ul className="space-y-1">
+                            {summaryModal.actionItems.map((ai: string, i: number) => (
+                              <li key={i} className="text-sm text-tx-ts flex items-start gap-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-tx-citron mt-0.5 shrink-0" /> {ai}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

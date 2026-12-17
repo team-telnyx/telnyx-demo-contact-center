@@ -9,6 +9,7 @@ import {
   emitQueueCallEnqueued,
   emitQueueCallRouted,
   emitQueueCallAbandoned,
+  emitCallbackCreated,
 } from './socket.js';
 import * as telnyxService from './telnyx.js';
 import { loadEnv } from '../config/env.js';
@@ -22,6 +23,16 @@ const QUEUE_CACHE_TTL_MS = 30 * 1000;
 const _queueCache = new Map<string, { queue: any; expiresAt: number }>();
 const _roundRobinIndex = new Map<string, number>();
 const _wrapUpTimers = new Map<string, NodeJS.Timeout>();
+
+// ── Hold music + position announcement state ─────────────────────────────
+// Maps callId → interval timer for hold music + position announcements
+const _holdMusicTimers = new Map<string, NodeJS.Timeout>();
+// Maps callControlId → whether hold music is currently playing
+const _holdMusicPlaying = new Set<string>();
+// Default announcement interval (seconds)
+const DEFAULT_ANNOUNCEMENT_INTERVAL_S = 30;
+// Default hold music URL
+const DEFAULT_HOLD_MUSIC_URL = 'https://cdn.telnyx.com/hold-music/jazz-1.mp3';
 
 async function getQueueConfig(queueName: string, models: any) {
   const now = Date.now();
@@ -127,7 +138,7 @@ export async function recoverState(models: any) {
 export async function enqueueCall(
   callId: string,
   queueName: string,
-  { callerNumber, callerName, callSessionId }: { callerNumber?: string; callerName?: string; callSessionId?: string } = {},
+  { callerNumber, callerName, callSessionId, callControlId }: { callerNumber?: string; callerName?: string; callSessionId?: string; callControlId?: string } = {},
 ) {
   const models = _models;
   if (!models) {
@@ -138,13 +149,15 @@ export async function enqueueCall(
   let callerNum = callerNumber || null;
   let callerNm = callerName || null;
   let callSessId = callSessionId || null;
-  if (!callerNum || !callSessId) {
+  let ccId = callControlId || null;
+  if (!callerNum || !callSessId || !ccId) {
     try {
       const call = await models.Call.findByPk(callId);
       if (call) {
         callerNum = callerNum || call.from || null;
         callerNm = callerNm || call.callerName || null;
         callSessId = callSessId || call.callSessionId || null;
+        ccId = ccId || call.callControlId || null;
       }
     } catch (_) { /* best-effort */ }
   }
@@ -165,6 +178,25 @@ export async function enqueueCall(
   emitQueueUpdate(await getQueueStatus());
   bus.emit('call:queued', { callId, queueName, depth });
   _checkQueueDepthExceeded(queueName, depth);
+
+  // ── Start hold music + position announcements ───────────────────────
+  if (ccId) {
+    try {
+      const queueCfg = await getQueueConfig(queueName, models);
+      const musicUrl = queueCfg?.musicOnHoldUrl || undefined;
+      const intervalS = queueCfg?.announcementIntervalSeconds || undefined;
+      startHoldMusic(callId, ccId, queueName, musicUrl, intervalS);
+
+      // Speak the initial "press 1 for callback" prompt
+      await telnyxService.speakOnCall(
+        ccId,
+        'You are now in the queue. To request a callback instead of waiting, press 1.',
+        { voice: 'female' },
+      ).catch((err: any) => logger.warn({ err, callControlId: ccId }, 'Failed to speak callback prompt'));
+    } catch (err) {
+      logger.warn({ err, callId, callControlId: ccId }, 'Failed to start hold music');
+    }
+  }
 
   attemptRoute(queueName, models).catch((err: any) =>
     logger.error({ err, queueName }, 'Error during immediate route attempt'),
@@ -187,6 +219,12 @@ export async function dequeueCall(callId: string, { status = 'abandoned' }: { st
     where: { callId, status: { [Op.in]: ['waiting', 'routing'] } },
   });
   if (!entry) return;
+
+  // Stop hold music if it was playing
+  try {
+    const call = await models.Call.findByPk(callId);
+    if (call?.callControlId) stopHoldMusic(callId, call.callControlId);
+  } catch { /* best-effort */ }
 
   await entry.update({ status });
   enqueuedAtByCallId.delete(callId);
@@ -374,6 +412,11 @@ export async function completeWrapUp(agentId: string, models: any) {
         logger.error({ err, queueName }, 'Error routing after wrap-up complete'),
       );
     }
+
+    // ── Auto-dial pending callbacks ──────────────────────────────────
+    processCallbackAutoDial(agentId, models).catch((err: any) =>
+      logger.warn({ err, agentId }, 'Auto-dial callback after wrap-up failed'),
+    );
   }
 }
 
@@ -499,6 +542,9 @@ export async function attemptRoute(queueName: string, models: any): Promise<{ ca
   emitQueueCallRouted(queueName, { callId, agentId: agent.id });
   emitQueueUpdate(await getQueueStatus());
 
+  // ── Stop hold music + position announcements ───────────────────────
+  stopHoldMusic(callId, inboundCall.callControlId);
+
   try {
     const env = loadEnv();
     const sipUri = `sip:${env.TELNYX_SIP_USERNAME}@sip.telnyx.com`;
@@ -546,6 +592,11 @@ export async function onAgentOnline(agentId: string, models: any) {
       logger.error({ err, queueName }, 'Error routing on agent online'),
     );
   }
+
+  // ── Auto-dial pending callbacks if no queued calls were routed ──────
+  processCallbackAutoDial(agentId, models).catch((err: any) =>
+    logger.warn({ err, agentId }, 'Auto-dial callback on agent online failed'),
+  );
 }
 
 export async function onAgentOffline(agentId: string, models: any) {
@@ -694,4 +745,235 @@ export function startQueueReaper({ intervalMs = 60 * 1000, maxAgeMs = 10 * 60 * 
 
 export function stopQueueReaper() {
   if (_reaperTimer) { clearInterval(_reaperTimer); _reaperTimer = null; }
+}
+
+// ── Hold Music + Position Announcements ─────────────────────────────────
+
+/**
+ * Start hold music + periodic position announcements for a queued call.
+ * @param callId       — DB call ID
+ * @param callControlId — Telnyx call control ID
+ * @param queueName    — queue name
+ * @param musicUrl     — optional music URL (falls back to default)
+ * @param intervalS   — announcement interval in seconds (default 30)
+ */
+export function startHoldMusic(
+  callId: string,
+  callControlId: string,
+  queueName: string,
+  musicUrl?: string,
+  intervalS?: number,
+) {
+  const interval = (intervalS && intervalS > 0 ? intervalS : DEFAULT_ANNOUNCEMENT_INTERVAL_S) * 1000;
+  const url = musicUrl || DEFAULT_HOLD_MUSIC_URL;
+
+  // Don't double-start
+  if (_holdMusicTimers.has(callId)) return;
+
+  // Start playing hold music immediately
+  if (!_holdMusicPlaying.has(callControlId)) {
+    telnyxService.startMusicOnHold(callControlId, url).catch((err: any) => {
+      logger.warn({ err, callControlId }, 'Failed to start hold music — continuing with announcements only');
+    });
+    _holdMusicPlaying.add(callControlId);
+  }
+
+  // Set up periodic position announcements
+  const timer = setInterval(async () => {
+    try {
+      const position = await getQueuePosition(callId, queueName);
+      if (position === null) {
+        // Call no longer in queue — stop announcements
+        stopHoldMusic(callId, callControlId);
+        return;
+      }
+      // Stop music temporarily to speak
+      if (_holdMusicPlaying.has(callControlId)) {
+        await telnyxService.stopMusicOnHold(callControlId).catch(() => {});
+        _holdMusicPlaying.delete(callControlId);
+      }
+      await telnyxService.speakOnCall(
+        callControlId,
+        `You are caller number ${position} in the queue. Please continue to hold.`,
+        { voice: 'female' },
+      );
+      // Resume hold music after speak ends (Telnyx sends speak.ended event, but we'll
+      // restart music after a short delay as a fallback)
+      setTimeout(() => {
+        if (!_holdMusicPlaying.has(callControlId)) {
+          telnyxService.startMusicOnHold(callControlId, url).catch(() => {});
+          _holdMusicPlaying.add(callControlId);
+        }
+      }, 3000);
+    } catch (err) {
+      logger.warn({ err, callId, callControlId }, 'Position announcement failed');
+    }
+  }, interval);
+
+  if (typeof (timer as any).unref === 'function') (timer as any).unref();
+  _holdMusicTimers.set(callId, timer);
+  logger.info({ callId, callControlId, queueName, intervalS: interval / 1000 }, 'Hold music + position announcements started');
+}
+
+/**
+ * Stop hold music and position announcements for a call.
+ */
+export function stopHoldMusic(callId: string, callControlId: string) {
+  const timer = _holdMusicTimers.get(callId);
+  if (timer) { clearInterval(timer); _holdMusicTimers.delete(callId); }
+  if (_holdMusicPlaying.has(callControlId)) {
+    telnyxService.stopMusicOnHold(callControlId).catch(() => {});
+    _holdMusicPlaying.delete(callControlId);
+  }
+  logger.info({ callId, callControlId }, 'Hold music + position announcements stopped');
+}
+
+/**
+ * Get the 1-based position of a call in its queue.
+ */
+async function getQueuePosition(callId: string, queueName: string): Promise<number | null> {
+  if (!_models) return null;
+  const entries = await _models.QueueEntry.findAll({
+    where: { status: 'waiting', queueName },
+    order: [['enqueuedAt', 'ASC']],
+    attributes: ['callId'],
+  });
+  const idx = entries.findIndex((e: any) => e.callId === callId);
+  return idx === -1 ? null : idx + 1;
+}
+
+// ── DTMF Callback Handling ───────────────────────────────────────────────
+
+/**
+ * Handle DTMF key press from a queued caller.
+ * If the caller presses '1', create a callback record and hang up the call.
+ * Returns true if the DTMF was handled (callback created), false otherwise.
+ */
+export async function handleQueuedDtmf(
+  callId: string,
+  callControlId: string,
+  digit: string,
+  models: any,
+): Promise<boolean> {
+  if (digit !== '1') return false;
+
+  // Look up the call to get caller info
+  const call = await models.Call.findByPk(callId);
+  if (!call) return false;
+
+  // Check if the call is actually in a queue
+  const queueEntry = await models.QueueEntry.findOne({
+    where: { callId, status: 'waiting' },
+  });
+  if (!queueEntry) return false;
+
+  const queueName = queueEntry.queueName;
+
+  // Create a callback record
+  const cb = await models.Callback.create({
+    phoneNumber: call.from || '',
+    callerName: call.from || null,
+    queueName,
+    requestedAt: new Date(),
+    status: 'pending',
+    attempts: 0,
+    maxAttempts: 3,
+  });
+
+  logger.info({ callbackId: cb.id, callId, phoneNumber: call.from, queueName }, 'Callback created from queued DTMF');
+  emitCallbackCreated(cb.get({ plain: true }));
+
+  // Speak confirmation message, then hang up
+  try {
+    await telnyxService.speakOnCall(
+      callControlId,
+      'A callback has been requested. An agent will call you back as soon as possible. Goodbye.',
+      { voice: 'female' },
+    );
+    // Hang up after a short delay to let the message play
+    setTimeout(async () => {
+      await telnyxService.hangupCall(callControlId).catch(() => {});
+      // Dequeue the call
+      await dequeueCall(callId);
+      stopHoldMusic(callId, callControlId);
+    }, 4000);
+  } catch (err) {
+    logger.warn({ err, callControlId }, 'Failed to speak callback confirmation — hanging up immediately');
+    await telnyxService.hangupCall(callControlId).catch(() => {});
+    await dequeueCall(callId);
+    stopHoldMusic(callId, callControlId);
+  }
+
+  return true;
+}
+
+// ── Auto-Dial Callback Processor ─────────────────────────────────────────
+
+/**
+ * When an agent becomes available, check for pending callbacks and auto-dial
+ * the oldest one. Connects the callback's phone number to the agent.
+ * Returns true if a callback was dialled, false otherwise.
+ */
+export async function processCallbackAutoDial(agentId: string, models: any): Promise<boolean> {
+  try {
+    // Find the oldest pending callback
+    const cb = await models.Callback.findOne({
+      where: { status: 'pending' },
+      order: [['requestedAt', 'ASC']],
+    });
+
+    if (!cb) return false;
+
+    // Check the agent is still available
+    const agent = await models.AgentSession.findOne({
+      where: { agentId, status: 'available' },
+      order: [['createdAt', 'DESC']],
+    });
+    if (!agent) return false;
+
+    // Mark callback as calling
+    await cb.update({ status: 'calling', agentId, lastAttemptAt: new Date() });
+    cb.attempts = (cb.attempts || 0) + 1;
+    await cb.save();
+
+    logger.info({ callbackId: cb.id, agentId, phoneNumber: cb.phoneNumber }, 'Auto-dialling pending callback');
+
+    // Dial the callback number and connect to agent
+    const env = loadEnv();
+    const fromNumber: string = env.TELNYX_FROM_NUMBER || env.TELNYX_SIP_USERNAME || '';
+    if (!fromNumber) {
+      logger.warn('No TELNYX_FROM_NUMBER set — cannot auto-dial callback');
+      await cb.update({ status: 'failed' });
+      return false;
+    }
+
+    const callResource = await telnyxService.dialCall({
+      from: fromNumber,
+      to: cb.phoneNumber,
+      webhook_url: `${process.env.API_BASE_URL || 'http://localhost:3001'}/api/webhooks`,
+    });
+
+    // Create a Call record for the outbound leg
+    const call = await models.Call.create({
+      callControlId: callResource.call_control_id,
+      callSessionId: callResource.call_session_id,
+      direction: 'outbound',
+      from: fromNumber,
+      to: cb.phoneNumber,
+      status: 'ringing',
+      startedAt: new Date(),
+      agentId,
+      callPurpose: 'callback',
+      metadata: { callbackId: cb.id },
+    });
+
+    // Set the agent to busy
+    await assignAgent(agentId, call.id, models);
+
+    logger.info({ callbackId: cb.id, callId: call.id, callControlId: callResource.call_control_id }, 'Callback auto-dial call created');
+    return true;
+  } catch (err) {
+    logger.error({ err, agentId }, 'Auto-dial callback processor failed');
+    return false;
+  }
 }

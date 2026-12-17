@@ -21,19 +21,19 @@ export function createInternalChatRouter(models: any) {
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
-  function emitToConversation(conversationId, event, payload) {
+  function emitToConversation(conversationId: string, event: string, payload: unknown) {
     try {
       getIO().to(`internal:conversation:${conversationId}`).emit(event, payload);
     } catch { /* socket not ready */ }
   }
 
-  function emitToAgent(agentId, event, payload) {
+  function emitToAgent(agentId: string, event: string, payload: unknown) {
     try {
       getIO().to(`agent:${agentId}`).emit(event, payload);
     } catch { /* socket not ready */ }
   }
 
-  function emitToAgents(event, payload) {
+  function emitToAgents(event: string, payload: unknown) {
     try {
       getIO().to('agents').emit(event, payload);
     } catch { /* socket not ready */ }
@@ -65,7 +65,7 @@ export function createInternalChatRouter(models: any) {
         order: [[{ model: models.Conversation, as: 'conversation' }, 'lastMessageAt', 'DESC']],
       });
 
-      const result = participations.map((p) => {
+      const result = participations.map((p: any) => {
         const conv = p.conversation?.toJSON?.() || p.conversation;
         return {
           ...conv,
@@ -116,10 +116,10 @@ export function createInternalChatRouter(models: any) {
 
         if (existing?.conversation) {
           const otherParticipants = existing.conversation.participants.filter(
-            (p) => p.agentId !== myAgent.id
+            (p: any) => p.agentId !== myAgent.id
           );
           const hasSameParticipant = otherParticipants.some(
-            (p) => p.agentId === data.participantIds[0]
+            (p: any) => p.agentId === data.participantIds[0]
           );
           if (hasSameParticipant) {
             // Return existing conversation
@@ -377,8 +377,8 @@ export function createInternalChatRouter(models: any) {
       const myAgent = await models.Agent.findOne({ where: { userId: req.user.id } });
 
       const directory = agents
-        .filter((a) => a.id !== myAgent?.id)  // exclude self
-        .map((a) => ({
+        .filter((a: any) => a.id !== myAgent?.id)  // exclude self
+        .map((a: any) => ({
           id: a.id,
           extension: a.extension,
           presence: a.presence || a.status,

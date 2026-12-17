@@ -15,7 +15,7 @@ const WARM_TRANSFER_TIMEOUT_MS = 60_000; // 60 seconds
  * Clear a warm-transfer timeout if one exists for the given call ID.
  * Returns true if a timeout was cleared, false otherwise.
  */
-function clearWarmTransferTimeout(callId) {
+function clearWarmTransferTimeout(callId: string) {
   const timeout = warmTransferTimeouts.get(callId);
   if (timeout) {
     clearTimeout(timeout);
@@ -38,7 +38,7 @@ export function createInternalCallingRouter(models: any) {
 
   // ── Helpers ──────────────────────────────────────────────────────────
 
-  function emitToAgent(agentId, event, payload) {
+  function emitToAgent(agentId: string, event: string, payload: unknown) {
     try { getIO().to(`agent:${agentId}`).emit(event, payload); } catch { /* */ }
   }
 

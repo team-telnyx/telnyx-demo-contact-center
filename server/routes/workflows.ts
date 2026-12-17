@@ -28,7 +28,7 @@ const triggerSchema = z.object({
     'chat.message_received',
     'form.submitted',
   ]),
-  config: z.record(z.any()).default({}),
+  config: z.record(z.string(), z.any()).default({}),
 });
 
 const actionSchema = z.object({
@@ -45,7 +45,7 @@ const actionSchema = z.object({
     'update_contact',
     'submit_form',
   ]),
-  config: z.record(z.any()).default({}),
+  config: z.record(z.string(), z.any()).default({}),
 });
 
 const createSchema = z.object({
@@ -67,12 +67,12 @@ const updateSchema = z.object({
 /* ── Trigger-to-event-bus mapping ────────────────────────────────── */
 // Workflow triggers use dot notation (e.g., 'call.ended')
 // Event bus uses colon notation (e.g., 'call:ended')
-function triggerToBusEvent(triggerType) {
+function triggerToBusEvent(triggerType: string) {
   return triggerType.replace('.', ':');
 }
 
 /* ── Trigger condition matching ──────────────────────────────────── */
-function matchesTriggerConditions(trigger, payload) {
+function matchesTriggerConditions(trigger: any, payload: any) {
   const { config } = trigger;
   if (!config || Object.keys(config).length === 0) return true; // no conditions = always match
 
@@ -102,7 +102,7 @@ function matchesTriggerConditions(trigger, payload) {
 }
 
 /* ── Build execution context from event payload ──────────────────── */
-function buildContext(payload, models): any {
+function buildContext(payload: any, models: any): any {
   return {
     event: payload,
     call: payload.callId ? { id: payload.callId, from: payload.from, to: payload.to, direction: payload.direction, status: payload.status } : undefined,
@@ -133,7 +133,7 @@ export async function registerWorkflowTriggers(models: any) {
   for (const wf of workflows) {
     const busEvent = triggerToBusEvent(wf.trigger.type);
 
-    const handler = async (payload) => {
+    const handler = async (payload: any) => {
       try {
         if (!matchesTriggerConditions(wf.trigger, payload)) return;
 

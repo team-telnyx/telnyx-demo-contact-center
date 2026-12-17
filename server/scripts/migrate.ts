@@ -22,7 +22,7 @@ async function migrate() {
     await sequelize.close();
     console.log('Done.');
   } catch (err) {
-    console.error('❌ Migration failed:', err.message);
+    console.error('❌ Migration failed:', (err as Error).message);
     process.exit(1);
   }
 }

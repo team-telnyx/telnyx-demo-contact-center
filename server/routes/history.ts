@@ -132,6 +132,15 @@ export function createHistoryRouter(models: any) {
           include: models.User ? [{ model: models.User, as: 'user', attributes: ['id', 'displayName', 'username'] }] : [],
         });
       }
+      // Include CallAnalysis for summary indicator badge
+      if (models.CallAnalysis) {
+        include.push({
+          model: models.CallAnalysis,
+          as: 'callAnalysis',
+          required: false,
+          attributes: ['id', 'status', 'summary', 'sentimentOverall'],
+        });
+      }
 
       const { rows, count } = await models.CallRecord.findAndCountAll({
         where,
@@ -262,6 +271,12 @@ export function createHistoryRouter(models: any) {
               { model: models.Contact, as: 'contact' },
             ],
           },
+          ...(models.CallAnalysis ? [{
+            model: models.CallAnalysis,
+            as: 'callAnalysis',
+            required: false,
+            attributes: ['id', 'status', 'summary', 'sentimentOverall', 'keyMoments', 'nextSteps'],
+          }] : []),
         ],
       });
 
@@ -274,6 +289,7 @@ export function createHistoryRouter(models: any) {
         ...plain,
         transcript: call.transcript ?? null,
         caseNote:   call.caseNote   ?? null,
+        callAnalysis: plain.callAnalysis ?? null,
         // Keep disposition/contact at top level (from CallRecord), fall back to Call's
         disposition: plain.disposition ?? call.disposition ?? null,
         contact:     plain.contact     ?? call.contact     ?? null,

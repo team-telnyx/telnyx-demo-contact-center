@@ -32,6 +32,8 @@ import {
   BookOpen,
   Bookmark,
   PenSquare,
+  Voicemail,
+  Play,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useRouter } from 'next/navigation';
@@ -46,6 +48,7 @@ const CHANNEL_TABS = [
   { id: 'all', label: 'All', Icon: InboxIcon },
   { id: 'sms', label: 'SMS', Icon: MessageSquare },
   { id: 'webchat', label: 'Chat', Icon: MessageCircle },
+  { id: 'voicemail', label: 'Voicemail', Icon: Voicemail },
   /* Email channel removed — not wired to a real provider yet */
 ];
 
@@ -55,6 +58,7 @@ const CHANNEL_ICON = {
   internal: MessageSquare,
   sms: MessageSquare,
   email: Mail,
+  voicemail: Voicemail,
 };
 
 const CHANNEL_COLORS = {
@@ -63,6 +67,7 @@ const CHANNEL_COLORS = {
   sms:      { bg: 'bg-purple-500/15', border: 'border-purple-500/25', text: 'text-purple-400',  dot: 'bg-purple-400' },
   email:    { bg: 'bg-amber-500/15',   border: 'border-amber-500/25',  text: 'text-amber-400',   dot: 'bg-amber-400' },
   internal: { bg: 'bg-tx-citron/15',  border: 'border-tx-citron/25',  text: 'text-tx-citron',  dot: 'bg-tx-citron' },
+  voicemail:{ bg: 'bg-purple-400/10',  border: 'border-purple-400/20', text: 'text-purple-300', dot: 'bg-purple-300' },
 };
 
 const STATUS_CONFIG = {
@@ -131,6 +136,21 @@ function InfoRow({ label, value }) {
 
 function MessageContent({ msg, onImageClick }) {
   const isFileMsg = (msg.contentType === 'image' || msg.contentType === 'file') && msg.metadata?.fileUrl;
+  const isVoicemail = msg.metadata?.type === 'voicemail_notification' || msg.metadata?.type === 'voicemail_email';
+
+  if (isVoicemail) {
+    return (
+      <div className="flex items-start gap-2 p-2 rounded-lg bg-purple-400/5 border border-purple-400/15">
+        <div className="w-8 h-8 rounded-full bg-purple-400/10 border border-purple-400/20 flex items-center justify-center flex-shrink-0">
+          <Voicemail className="w-4 h-4 text-purple-300" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-purple-300 mb-0.5">Voicemail Notification</p>
+          <p className="text-[12px] leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (isFileMsg) {
     const isImg = msg.contentType === 'image' || (msg.metadata?.mimeType || '').startsWith('image/');
@@ -430,7 +450,8 @@ export default function InboxPage() {
   const filtered = useMemo(
     () =>
       conversations.filter((c) => {
-        if (tab !== 'all' && c.channel !== tab) return false;
+        if (tab !== 'all' && tab !== 'voicemail' && c.channel !== tab) return false;
+        if (tab === 'voicemail' && c.channel !== 'sms' && c.channel !== 'voicemail') return false;
         if (statusFilter === 'open' && c.status === 'closed') return false;
         if (statusFilter === 'closed' && c.status !== 'closed') return false;
         if (query) {

@@ -90,7 +90,7 @@ export function createSmsTemplatesRouter(models: any) {
   router.post('/:id/use', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const schema = z.object({
-        variables: z.record(z.string()).optional().default({}),
+        variables: z.record(z.string(), z.string()).optional().default({}),
       });
       const { variables } = schema.parse(req.body || {});
 

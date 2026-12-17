@@ -71,8 +71,8 @@ export async function computeWallboardSnapshot(models: any) {
   });
 
   const agentsTotal = agents.length;
-  const agentsAvailable = agents.filter((a) => a.status === 'online').length;
-  const agentsBusy = agents.filter((a) => a.status === 'busy').length;
+  const agentsAvailable = agents.filter((a: any) => a.status === 'online').length;
+  const agentsBusy = agents.filter((a: any) => a.status === 'busy').length;
 
   // ── Agent → today's call count ────────────────────────────────────────
   const agentCallCounts = await models.CallRecord.findAll({
@@ -82,7 +82,7 @@ export async function computeWallboardSnapshot(models: any) {
     raw: true,
   });
   const handledByAgent = new Map<string, number>(
-    agentCallCounts.map((r) => [r.agentId, parseInt(r.count, 10)]),
+    agentCallCounts.map((r: any) => [r.agentId, parseInt(r.count, 10)]),
   );
 
   // ── Per-agent active call (so we can show "on call with X for Ys") ────
@@ -95,10 +95,10 @@ export async function computeWallboardSnapshot(models: any) {
     attributes: ['id', 'agentId', 'startedAt', 'from', 'to'],
     raw: true,
   });
-  const activeByAgent = new Map<string, any>(activeAgentCalls.map((c) => [c.agentId, c]));
+  const activeByAgent = new Map<string, any>(activeAgentCalls.map((c: any) => [c.agentId, c]));
 
   const now = Date.now();
-  const agentCards = agents.map((a) => {
+  const agentCards = agents.map((a: any) => {
     const active = activeByAgent.get(a.id);
     return {
       id: a.id,
@@ -122,7 +122,7 @@ export async function computeWallboardSnapshot(models: any) {
     raw: true,
   });
   const callsByDir = byDirection.reduce(
-    (acc, r) => {
+    (acc: Record<string, number>, r: any) => {
       acc[r.direction] = parseInt(r.count, 10);
       return acc;
     },
@@ -184,7 +184,7 @@ export async function computeWallboardSnapshot(models: any) {
     raw: true,
   });
   const queueSlaByName = new Map<string, any>(
-    queueSlaRows.map((r) => {
+    queueSlaRows.map((r: any) => {
       const total = parseInt(r.total, 10);
       const hit = parseInt(r.hit, 10);
       return [

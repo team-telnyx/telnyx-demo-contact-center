@@ -13,8 +13,9 @@ import {
   getTranscriptSegments,
   cleanupTranscription,
   closeAllTranscriptions,
+  persistTranscript,
 } from '../services/transcription.js';
-import { generateCaseNotes } from '../services/llm.js';
+import { generateCaseNotes, generateCallSummary } from '../services/llm.js';
 import {
   emitCallRinging,
   emitCallAnswered,
@@ -30,6 +31,7 @@ import {
 } from '../services/socket.js';
 import { getStickySender, sendSms as telnyxSendSms, numberLookup } from '../services/telnyx.js';
 import { downloadAndStoreMedia } from '../services/file-storage.js';
+import { processVoicemail } from '../services/voicemail.js';
 
 /**
  * In-memory call state map: callControlId → state object
@@ -52,15 +54,23 @@ const callStates = new Map();
  */
 const SLA_TARGET_SECONDS = Number(process.env.SLA_TARGET_SECONDS) || 20;
 
-export function createWebhookRouter(models: any) {
+export function createWebhookRouter(models: any, internalLimiter?: any) {
   const router = Router();
 
   // ── Internal webhook: Go webhook handler → Node.js ───────────────────────
   // Receives validated, forwarded events from the Go webhook-handler service.
   // Authenticated via X-Internal-API-Key header.
-  router.post('/telnyx/internal', async (req: Request, res: Response) => {
+  const internalLimiterMiddleware = internalLimiter || ((req: any, res: any, next: any) => next());
+  router.post('/telnyx/internal', internalLimiterMiddleware, async (req: Request, res: Response) => {
     const apiKey = req.headers['x-internal-api-key'];
     const expectedKey = process.env.INTERNAL_API_KEY;
+
+    // In production: reject all requests if INTERNAL_API_KEY is not configured.
+    if (process.env.NODE_ENV === 'production' && !expectedKey) {
+      logger.error('Internal webhook: INTERNAL_API_KEY not set in production — rejecting all requests');
+      return res.status(500).json({ error: 'Internal webhook not configured' });
+    }
+
     if (!expectedKey || apiKey !== expectedKey) {
       logger.warn({ hasKey: !!apiKey }, 'Internal webhook: unauthorized');
       return res.status(401).json({ error: 'Unauthorized' });
@@ -146,9 +156,9 @@ export function createWebhookRouter(models: any) {
       from: event.from || null,
       to: event.to || null,
       receivedAt,
-      processingTime: null,  // filled after handler completes
+      processingTime: null as number | null,  // filled after handler completes
       payload: data.payload || {},
-      error: null,
+      error: null as string | null,
     };
 
     try {
@@ -205,7 +215,7 @@ export function createWebhookRouter(models: any) {
       }
     } catch (err) {
       logger.error({ err, eventType, eventId }, 'Webhook handler threw — call may be in bad state');
-      webhookEntry.error = err.message || String(err);
+      webhookEntry.error = (err as Error).message || String(err);
       // Push to internal event log too
       logger.error({ eventType, callControlId: event.call_control_id, eventId, err }, 'Webhook handler threw for event');
     }
@@ -564,6 +574,12 @@ async function handleCallHangup(event: any, models: any) {
 
   // ── AI case notes (async, non-blocking) ──────────────────────────────
   setImmediate(() => generateAndSaveCaseNotes(call, callRecord, finalTranscript, models));
+
+  // ── Generate AI call summary → CallAnalysis (async, non-blocking) ─────
+  setImmediate(() => generateAndSaveCallSummary(call, callRecord, finalTranscript, models));
+
+  // ── Detect voicemail overflow → process voicemail notification ────────
+  setImmediate(() => detectAndProcessVoicemail(call, callRecord, models));
 }
 
 /**
@@ -624,6 +640,165 @@ async function generateAndSaveCaseNotes(call: any, callRecord: any, finalTranscr
   }
 }
 
+/**
+ * Generate AI call summary and save to CallAnalysis model.
+ * Also sends post-call SMS if queue has sendPostCallSms enabled.
+ * All failures are logged but never re-thrown.
+ */
+async function generateAndSaveCallSummary(call: any, callRecord: any, finalTranscript: string, models: any) {
+  try {
+    if (!finalTranscript?.trim()) {
+      logger.info({ callId: call.id }, 'No transcript — skipping AI call summary');
+      return;
+    }
+
+    // Generate the summary
+    const summaryResult = await generateCallSummary(finalTranscript);
+    if (summaryResult.skipped) {
+      logger.info({ callId: call.id, reason: summaryResult.reason }, 'AI call summary skipped/failed');
+      return;
+    }
+
+    // Save to CallAnalysis
+    let analysis = await models.CallAnalysis.findOne({ where: { callRecordId: callRecord.id } });
+    if (analysis) {
+      await analysis.update({
+        status: 'complete',
+        summary: summaryResult.summary,
+        keyMoments: summaryResult.keyPoints,
+        sentimentOverall: summaryResult.sentiment,
+        nextSteps: summaryResult.actionItems,
+        transcriptText: finalTranscript,
+        analyzedAt: new Date(),
+        rawLlmOutput: summaryResult.rawLlmOutput || null,
+      });
+    } else {
+      analysis = await models.CallAnalysis.create({
+        callRecordId: callRecord.id,
+        agentId: call.agentId || callRecord.agentId || null,
+        audioUrl: callRecord.recordingUrl || call.recordingUrl || null,
+        status: 'complete',
+        summary: summaryResult.summary,
+        keyMoments: summaryResult.keyPoints,
+        sentimentOverall: summaryResult.sentiment,
+        nextSteps: summaryResult.actionItems,
+        transcriptText: finalTranscript,
+        durationSeconds: callRecord.duration || null,
+        analyzedAt: new Date(),
+        rawLlmOutput: summaryResult.rawLlmOutput || null,
+      });
+    }
+
+    logger.info({ callId: call.id, analysisId: analysis.id, sentiment: summaryResult.sentiment }, 'AI call summary saved to CallAnalysis');
+
+    // ── Feature 14: Post-call SMS Summary ────────────────────────────────
+    // If the queue has sendPostCallSms enabled, send an SMS recap to the caller.
+    if (call.queueName) {
+      try {
+        const queue = await models.Queue.findOne({ where: { name: call.queueName } });
+        if (queue?.sendPostCallSms && call.from) {
+          const company = queue.displayName || queue.name || 'us';
+          const summary = (summaryResult.summary || '').slice(0, 80);
+          const actionItems = (summaryResult.actionItems || []).slice(0, 2).join('; ').slice(0, 50);
+          let smsContent = `Thanks for calling ${company}. Summary: ${summary}`;
+          if (actionItems) {
+            smsContent += `. Action items: ${actionItems}`;
+          }
+          // Keep under 160 chars
+          smsContent = smsContent.slice(0, 160);
+
+          await telnyxSendSms(queue.telnyxNumber || call.to, call.from, smsContent);
+          logger.info({ callId: call.id, to: call.from, queueName: call.queueName }, 'Post-call SMS summary sent');
+
+          // Log the SMS in the Message model
+          if (models.Message) {
+            try {
+              // Find or create a conversation for this contact
+              let conversation = await models.Conversation.findOne({
+                where: {
+                  channel: 'sms',
+                  status: { [Op.ne]: 'closed' },
+                  visitorPhone: call.from,
+                },
+              });
+              if (!conversation) {
+                conversation = await models.Conversation.create({
+                  channel: 'sms',
+                  status: 'active',
+                  visitorName: call.from,
+                  visitorPhone: call.from,
+                  telnyxNumber: queue.telnyxNumber || call.to,
+                });
+              }
+              await models.Message.create({
+                conversationId: conversation.id,
+                sender: 'agent',
+                content: smsContent,
+                contentType: 'text',
+                status: 'sent',
+                metadata: { type: 'post_call_summary', callId: call.id, callRecordId: callRecord.id },
+              });
+            } catch (msgErr: any) {
+              logger.warn({ err: msgErr.message }, 'Failed to log post-call SMS in Message model');
+            }
+          }
+        }
+      } catch (smsErr: any) {
+        logger.error({ err: smsErr.message, callId: call.id }, 'Post-call SMS summary failed');
+      }
+    }
+  } catch (err: any) {
+    logger.error({ err: err.message, callId: call.id }, 'Unexpected error saving AI call summary');
+  }
+}
+
+/**
+ * Detect if a call went to voicemail (overflow action) and process voicemail notification.
+ * Checks the queue's overflowAction — if 'voicemail' and a recording exists, triggers
+ * the voicemail processing service to transcribe and notify via SMS/email.
+ */
+async function detectAndProcessVoicemail(call: any, callRecord: any, models: any) {
+  try {
+    if (!call.queueName) return;
+
+    const queue = await models.Queue.findOne({ where: { name: call.queueName } });
+    if (!queue) return;
+
+    // Check if this queue's overflow action is voicemail
+    if (queue.overflowAction !== 'voicemail') return;
+
+    // Check if there's a recording (voicemail)
+    const recordingUrl = callRecord.recordingUrl || call.recordingUrl;
+    if (!recordingUrl) {
+      logger.info({ callId: call.id, queueName: call.queueName }, 'Voicemail queue but no recording — skipping voicemail processing');
+      return;
+    }
+
+    // Check if this was an abandoned/missed call (likely went to voicemail)
+    // Heuristic: no agent assigned + recording exists + voicemail overflow
+    if (call.agentId) {
+      logger.info({ callId: call.id, agentId: call.agentId }, 'Call was answered by agent — not voicemail');
+      return;
+    }
+
+    logger.info({ callId: call.id, queueName: call.queueName, recordingUrl: !!recordingUrl }, 'Voicemail detected — processing notification');
+
+    const result = await processVoicemail({
+      callRecordId: callRecord.id,
+      recordingUrl,
+      callerNumber: call.from || 'Unknown',
+      queueName: call.queueName,
+      voicemailNotifySms: queue.voicemailNotifySms || null,
+      voicemailNotifyEmail: queue.voicemailNotifyEmail || null,
+      models,
+    });
+
+    logger.info({ callId: call.id, result }, 'Voicemail processing complete');
+  } catch (err: any) {
+    logger.error({ err: err.message, callId: call.id }, 'Voicemail detection/processing failed');
+  }
+}
+
 // ── Secondary handlers ────────────────────────────────────────────────────────
 
 async function handleCallBridged(event: any, models: any) {
@@ -637,6 +812,20 @@ async function handleCallBridged(event: any, models: any) {
 async function handleDtmfReceived(event: any, models: any) {
   const { call_control_id: callControlId, digit } = event;
   logger.info({ callControlId, digit }, 'DTMF received');
+
+  // Check if this call is in a queue — if so, route to ACD for callback handling
+  try {
+    const call = await models.Call.findOne({ where: { callControlId } });
+    if (call) {
+      const queueEntry = await models.QueueEntry.findOne({ where: { callId: call.id, status: 'waiting' } });
+      if (queueEntry) {
+        const handled = await acdService.handleQueuedDtmf(call.id, callControlId, digit, models);
+        if (handled) return;
+      }
+    }
+  } catch (err) {
+    logger.warn({ err, callControlId, digit }, 'Error handling queued DTMF');
+  }
 }
 
 async function handleGatherEnded(event: any, models: any) {

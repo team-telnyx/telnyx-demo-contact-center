@@ -10,12 +10,12 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "declaration": true,
-    "declarationMap": true,
+    "declaration": false,
+    "declarationMap": false,
     "sourceMap": true,
     "allowJs": true,
     "checkJs": false
   },
-  "include": ["src/**/*", "*.js", "routes/**/*", "models/**/*", "config/**/*", "seeds/**/*"],
+  "include": ["**/*.ts", "**/*.d.ts", "*.js"],
   "exclude": ["node_modules", "dist"]
 }

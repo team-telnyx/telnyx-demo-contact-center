@@ -2,6 +2,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { Op } from 'sequelize';
 import logger from '../middleware/errorHandler.js';
 import { requireRole } from '../middleware/auth.js';
+import { generateCallSummary } from '../services/llm.js';
+import { getFinalTranscript, getTranscriptSegments, persistTranscript } from '../services/transcription.js';
 
 export function createRecordingsRouter(models: any) {
   const router = Router();
@@ -56,11 +58,20 @@ export function createRecordingsRouter(models: any) {
         if (dateTo)   callRecordWhere.startedAt[Op.lte] = new Date(dateTo);
       }
 
-      // Search across from, to
+      // Search across from, to, and transcript content
       if (search) {
+        const escapedSearch = `%${search}%`;
+        // Find callIds that have matching transcript content
+        const matchingCallIds = await models.Transcript.findAll({
+          where: { fullText: { [Op.like]: escapedSearch } },
+          attributes: ['callId'],
+          raw: true,
+        }).then((rows: any[]) => rows.map(r => r.callId)).catch(() => []);
+
         callRecordWhere[Op.or] = [
-          { from: { [Op.like]: `%${search}%` } },
-          { to:   { [Op.like]: `%${search}%` } },
+          { from: { [Op.like]: escapedSearch } },
+          { to:   { [Op.like]: escapedSearch } },
+          ...(matchingCallIds.length > 0 ? [{ callId: { [Op.in]: matchingCallIds } }] : []),
         ];
       }
 
@@ -104,7 +115,7 @@ export function createRecordingsRouter(models: any) {
       });
 
       // Flatten for UI consumption
-      const recordings = rows.map((r) => {
+      const recordings = rows.map((r: any) => {
         const plain = r.toJSON();
         const call = plain.call || {};
         const agent = call.agent || null;
@@ -376,6 +387,196 @@ export function createRecordingsRouter(models: any) {
       logger.info({ count: deleted, ids }, 'Bulk recording delete');
 
       res.json({ success: true, deleted });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ── Get transcript for a recording ─────────────────────────────────────
+  // GET /api/recordings/:id/transcript
+  router.get('/:id/transcript', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const record = await models.CallRecord.findByPk((req.params as any).id, {
+        include: [
+          {
+            model: models.Call,
+            as: 'call',
+            include: [{ model: models.Transcript, as: 'transcript' }],
+          },
+        ],
+      });
+
+      if (!record) return res.status(404).json({ error: 'Recording not found' });
+
+      const transcript = record.call?.transcript || null;
+
+      // If no persisted transcript, try in-memory segments
+      if (!transcript && record.call?.callControlId) {
+        const segments = getTranscriptSegments(record.call.callControlId);
+        const fullText = getFinalTranscript(record.call.callControlId);
+        if (segments.length > 0 || fullText) {
+          return res.json({
+            callId: record.callId,
+            fullText: fullText || '',
+            segments,
+            source: 'memory',
+          });
+        }
+      }
+
+      if (!transcript) return res.status(404).json({ error: 'No transcript available for this recording' });
+
+      res.json({
+        callId: transcript.callId,
+        fullText: transcript.fullText,
+        segments: transcript.segments || [],
+        source: 'database',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ── Get AI summary for a recording ─────────────────────────────────────
+  // GET /api/recordings/:id/summary
+  router.get('/:id/summary', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const record = await models.CallRecord.findByPk((req.params as any).id, {
+        include: [
+          {
+            model: models.Call,
+            as: 'call',
+            include: [{ model: models.Transcript, as: 'transcript' }],
+          },
+        ],
+      });
+
+      if (!record) return res.status(404).json({ error: 'Recording not found' });
+
+      // Check for existing CallAnalysis
+      const analysis = await models.CallAnalysis.findOne({
+        where: { callRecordId: record.id },
+      });
+
+      if (analysis && analysis.status === 'complete' && analysis.summary) {
+        return res.json({
+          id: analysis.id,
+          status: 'complete',
+          summary: analysis.summary,
+          keyPoints: analysis.keyMoments || [],
+          sentiment: analysis.sentimentOverall || 'neutral',
+          actionItems: analysis.nextSteps || [],
+        });
+      }
+
+      // If analysis exists but is not complete, return its status
+      if (analysis) {
+        return res.json({
+          id: analysis.id,
+          status: analysis.status,
+          summary: null,
+          keyPoints: [],
+          sentiment: null,
+          actionItems: [],
+        });
+      }
+
+      // No analysis exists yet
+      res.json({
+        id: null,
+        status: 'pending',
+        summary: null,
+        keyPoints: [],
+        sentiment: null,
+        actionItems: [],
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ── Trigger analysis manually ──────────────────────────────────────────
+  // POST /api/recordings/:id/analyze
+  router.post('/:id/analyze', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const record = await models.CallRecord.findByPk((req.params as any).id, {
+        include: [
+          {
+            model: models.Call,
+            as: 'call',
+            include: [{ model: models.Transcript, as: 'transcript' }],
+          },
+        ],
+      });
+
+      if (!record) return res.status(404).json({ error: 'Recording not found' });
+
+      // Gather transcript text
+      let transcriptText = record.call?.transcript?.fullText || '';
+      if (!transcriptText && record.call?.callControlId) {
+        transcriptText = getFinalTranscript(record.call.callControlId) || '';
+      }
+
+      if (!transcriptText) {
+        return res.status(400).json({ error: 'No transcript available to analyze' });
+      }
+
+      // Create or update CallAnalysis
+      let [analysis, created] = await models.CallAnalysis.findOrCreate({
+        where: { callRecordId: record.id },
+        defaults: {
+          callRecordId: record.id,
+          agentId: record.call?.agentId || record.agentId || null,
+          audioUrl: record.recordingUrl || record.call?.recordingUrl || null,
+          status: 'analyzing',
+          transcriptText,
+        },
+      });
+
+      if (!created && analysis.status === 'analyzing') {
+        return res.json({ id: analysis.id, status: 'analyzing', message: 'Analysis already in progress' });
+      }
+
+      await analysis.update({ status: 'analyzing', transcriptText });
+
+      // Generate summary asynchronously
+      const analysisId = analysis.id;
+      setImmediate(async () => {
+        try {
+          const result = await generateCallSummary(transcriptText);
+          if (result.skipped) {
+            await models.CallAnalysis.update(
+              { status: 'failed' },
+              { where: { id: analysisId } },
+            );
+            logger.info({ analysisId, reason: result.reason }, 'Call summary skipped');
+            return;
+          }
+
+          await models.CallAnalysis.update(
+            {
+              status: 'complete',
+              summary: result.summary,
+              keyMoments: result.keyPoints,
+              sentimentOverall: result.sentiment,
+              nextSteps: result.actionItems,
+              analyzedAt: new Date(),
+              rawLlmOutput: result.rawLlmOutput || null,
+            },
+            { where: { id: analysisId } },
+          );
+
+          logger.info({ analysisId }, 'Call summary completed');
+        } catch (err: any) {
+          logger.error({ err: err.message, analysisId }, 'Call summary failed');
+          await models.CallAnalysis.update(
+            { status: 'failed' },
+            { where: { id: analysisId } },
+          );
+        }
+      });
+
+      res.json({ id: analysis.id, status: 'analyzing', message: 'Analysis started' });
     } catch (err) {
       next(err);
     }

@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 
-
 export default function AuthLayout({ children }) {
   const [darkMode, setDarkMode] = useState(false);
 
@@ -22,11 +21,11 @@ export default function AuthLayout({ children }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#eff3f6] dark:bg-gray-950">
-      {/* Dark mode toggle */}
+    <>
+      {/* Dark mode toggle — floating, doesn't constrain children */}
       <button
         onClick={toggleDarkMode}
-        className="absolute right-4 top-4 rounded-lg p-2 text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+        className="fixed right-4 top-4 z-50 rounded-lg p-2 text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
         title={darkMode ? 'Light mode' : 'Dark mode'}
       >
         {darkMode ? (
@@ -39,16 +38,7 @@ export default function AuthLayout({ children }) {
           </svg>
         )}
       </button>
-
-      {/* Logo */}
-      <div className="mb-6">
-        <img src="/telnyx_logo.png" alt="Telnyx" style={{ height: '3rem', width: 'auto' }} />
-      </div>
-
-      {/* Card */}
-      <div className="w-full max-w-md rounded-md border border-gray-300 bg-white p-8 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-        {children}
-      </div>
-    </div>
+      {children}
+    </>
   );
 }
