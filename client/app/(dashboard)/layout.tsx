@@ -47,6 +47,7 @@ import { SocketProvider, useSocket } from '../../lib/socket';
 import ConnectionStatus from '../../components/ConnectionStatus';
 import { ToastProvider } from '../../components/Toast';
 
+
 /* ── Navigation config — grouped ─────────────────────────────────── */
 const NAV_GROUPS = [
   {
@@ -73,7 +74,9 @@ const NAV_GROUPS = [
       { href: '/agents',     label: 'Agents',      Icon: Users,           requiresRole: ['admin', 'supervisor'], badge: null },
       { href: '/queues',     label: 'Queues',      Icon: ListOrdered,     requiresRole: ['admin', 'supervisor'], badge: null },
       { href: '/coaching',   label: 'Coaching',    Icon: GraduationCap,   requiresRole: ['admin', 'supervisor'], badge: null },
+      { href: '/callbacks',  label: 'Callbacks',   Icon: PhoneCall,      requiresRole: ['admin', 'supervisor'], badge: null },
       { href: '/broadcasts', label: 'Broadcasts',  Icon: Send,            requiresRole: ['admin', 'supervisor'], badge: null },
+      { href: '/knowledge',  label: 'Knowledge',    Icon: BookOpen,        requiresRole: ['admin', 'supervisor'], badge: null },
     ],
   },
   {
@@ -83,6 +86,12 @@ const NAV_GROUPS = [
       { href: '/ivr',        label: 'IVR Flow',    Icon: GitBranch,       requiresRole: ['admin'], badge: null },
       { href: '/workflows',  label: 'Workflows',   Icon: Zap,             requiresRole: ['admin'], badge: null },
       { href: '/numbers',    label: 'Numbers',     Icon: Hash,            requiresRole: ['admin'], badge: null },
+    ],
+  },
+  {
+    label: 'About',
+    items: [
+      { href: '/info',        label: 'Platform Info', Icon: LayoutDashboard, badge: null },
     ],
   },
 ];
@@ -115,8 +124,11 @@ const COMMAND_PAGES = [
   { href: '/workflows',  label: 'Workflows',      Icon: Zap,            desc: 'Automation workflows' },
   { href: '/broadcasts', label: 'Broadcasts',     Icon: Send,          desc: 'SMS campaigns' },
   { href: '/coaching',  label: 'Coaching',       Icon: GraduationCap, desc: 'Agent coaching & QA' },
-  { href: '/wallboard',  label: 'Wallboard',      Icon: Monitor,       desc: 'Live dashboard' },
-  { href: '/profile',    label: 'Profile',        Icon: Settings,       desc: 'Account settings' },
+  { href: '/callbacks', label: 'Callbacks',      Icon: PhoneCall,     desc: 'Callback queue management' },
+  { href: '/knowledge', label: 'Knowledge',      Icon: BookOpen,      desc: 'Knowledge base articles' },
+  { href: '/wallboard', label: 'Wallboard',      Icon: Monitor,       desc: 'Live dashboard' },
+  { href: '/info',      label: 'Platform Info',  Icon: LayoutDashboard, desc: 'Features & API endpoints' },
+  { href: '/profile',   label: 'Profile',        Icon: Settings,      desc: 'Account settings' },
 ];
 
 /* ── Breadcrumb helper ─────────────────────────────────────────────── */
@@ -904,6 +916,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <ToastProvider>
         <ConnectionStatus />
         <InnerLayout>{children}</InnerLayout>
+
       </ToastProvider>
     </SocketProvider>
   );

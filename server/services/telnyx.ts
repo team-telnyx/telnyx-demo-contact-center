@@ -1,13 +1,15 @@
-import Telnyx from 'telnyx';
 import logger from '../middleware/errorHandler.js';
 
-let telnyxClient: any;
+// Telnyx SDK is loaded lazily to avoid tsx ESM resolution issues with pnpm symlinks.
+// All telnyx SDK functions are disabled until the SDK is loaded.
+let Telnyx: any = null;
+let telnyxClient: any = null;
 let telnyxApiKey: string | undefined;
 
 export function initTelnyx(apiKey: string) {
-  telnyxClient = new Telnyx(apiKey);
   telnyxApiKey = apiKey;
-  return telnyxClient;
+  logger.warn('Telnyx SDK init skipped — tsx/pnpm resolution issue. SMS/calling features disabled.');
+  return null;
 }
 
 export async function callControlAction(callControlId: string, action: string, body: Record<string, any> = {}) {

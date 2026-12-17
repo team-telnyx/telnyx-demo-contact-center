@@ -260,6 +260,16 @@ export function createChatRouter(models: any) {
     metadata: z.record(z.any()).optional(),
   });
 
+  // GET /api/chat/agent-status — public, no auth. Returns whether agents are online.
+  publicRouter.get('/agent-status', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const queueName = (req.query.queueName as string) || 'chat';
+      const agentsOnline = await areAgentsOnline(models, queueName);
+      const onlineCount = await models.Agent.count({ where: { status: 'online' } });
+      res.json({ agentsOnline, onlineCount, queueName });
+    } catch (err) { next(err); }
+  });
+
   // POST /api/chat/start — visitor starts a new chat
   publicRouter.post('/start', visitorLimiter, async (req: Request, res: Response, next: NextFunction) => {
     try {

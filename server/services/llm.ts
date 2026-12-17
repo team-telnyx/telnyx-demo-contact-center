@@ -241,3 +241,96 @@ function extractJson(text: string): any {
     return null;
   }
 }
+
+// ── Call Summary ─────────────────────────────────────────────────────────────
+
+export interface CallSummaryResult {
+  skipped: boolean;
+  reason?: string;
+  error?: string;
+  summary?: string;
+  keyPoints?: string[];
+  sentiment?: 'positive' | 'neutral' | 'negative';
+  actionItems?: string[];
+  rawLlmOutput?: any;
+}
+
+export async function generateCallSummary(transcript: string): Promise<CallSummaryResult> {
+  if (!isLlmEnabled()) {
+    logger.info('LLM disabled — skipping AI call summary');
+    return { skipped: true, reason: 'no_llm_key' };
+  }
+
+  if (!transcript || !String(transcript).trim()) {
+    return { skipped: true, reason: 'no_transcript' };
+  }
+
+  const model = getLlmModel();
+  logger.info({ model, transcriptLength: transcript.length }, 'Generating AI call summary via Telnyx AI');
+
+  try {
+    const apiKey = process.env.TELNYX_API_KEY;
+
+    const response = await fetch('https://api.telnyx.com/v2/ai/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 1000,
+        temperature: 0.1,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: `Analyze this call transcript and reply with ONLY a single raw JSON object matching this exact schema (no markdown, no prose):
+{
+  "summary": string (2-4 sentences capturing the essence of the call),
+  "keyPoints": string[] (3-7 bullet points of the most important topics discussed),
+  "sentiment": "positive"|"neutral"|"negative",
+  "actionItems": string[] (0-5 actionable follow-up items, each as a concise phrase)
+}
+
+Transcript:
+${transcript}` },
+        ],
+      }),
+    });
+
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`Telnyx AI API error ${response.status}: ${body}`);
+    }
+
+    const data = await response.json() as any;
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) {
+      throw new Error('Empty response from Telnyx AI');
+    }
+
+    const parsed = extractJson(content);
+    if (!parsed || typeof parsed !== 'object') {
+      logger.warn({ preview: typeof content === 'string' ? content.slice(0, 200) : null }, 'Call summary response not JSON');
+      return {
+        skipped: false,
+        summary: typeof content === 'string' ? content.slice(0, 500) : '',
+        keyPoints: [],
+        sentiment: 'neutral',
+        actionItems: [],
+        rawLlmOutput: { raw: content, parseError: true },
+      };
+    }
+
+    return {
+      skipped: false,
+      summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+      keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints.map((s: any) => String(s)) : [],
+      sentiment: ['positive', 'neutral', 'negative'].includes(parsed.sentiment) ? parsed.sentiment : 'neutral',
+      actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.map((s: any) => String(s)) : [],
+      rawLlmOutput: parsed,
+    };
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Telnyx AI call summary failed');
+    return { skipped: true, reason: 'llm_error', error: err.message };
+  }
+}

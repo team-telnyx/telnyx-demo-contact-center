@@ -30,6 +30,8 @@ import { createSmsRouter } from './routes/sms.js';
 import { createSmsTemplatesRouter } from './routes/sms-templates.js';
 import { createScheduledSmsRouter, initScheduledSmsReaper, stopScheduledSmsReaper } from './routes/scheduled-sms.js';
 import { createCoachingRouter } from './routes/coaching.js';
+import { createKnowledgeRouter } from './routes/knowledge.js';
+import { createQmRouter } from './routes/qm.js';
 import { createWorkflowsRouter } from './routes/workflows.js';
 import { registerWorkflowTriggers } from './routes/workflows.js';
 import { createRecordingsRouter } from './routes/recordings.js';
@@ -70,8 +72,12 @@ async function main() {
     logger.info('Production mode — skipping schema sync. Run migrations manually: npx sequelize-cli db:migrate');
   }
 
-  initTelnyx(env.TELNYX_API_KEY);
-  logger.info('Telnyx SDK initialised');
+  try {
+    initTelnyx(env.TELNYX_API_KEY);
+    logger.info('Telnyx SDK initialised');
+  } catch (err) {
+    logger.warn({ err: (err as Error)?.message }, 'Telnyx SDK init failed — SMS/calling features disabled.');
+  }
 
   initAcd(models);
   startQueueReaper();
@@ -180,6 +186,8 @@ async function main() {
   apiRouter.use('/sms-templates', createSmsTemplatesRouter(models));
   apiRouter.use('/scheduled-sms', createScheduledSmsRouter(models));
   apiRouter.use('/coaching', createCoachingRouter(models));
+  apiRouter.use('/knowledge', createKnowledgeRouter(models));
+  apiRouter.use('/qm', createQmRouter(models));
   apiRouter.use('/workflows', createWorkflowsRouter(models));
   apiRouter.use('/recordings', createRecordingsRouter(models));
 
@@ -189,7 +197,7 @@ async function main() {
 
   app.use('/api', apiLimiter, apiRouter);
 
-  logger.info('Routes registered: auth, webhooks, agents, ivr, history, voice, analytics, canned-responses, agent-assist, wallboard, chat, queues, dispositions, contacts, internal-chat, internal-calling, numbers, sms, sms-templates, scheduled-sms, recordings, coaching, workflows');
+  logger.info('Routes registered: auth, webhooks, agents, ivr, history, voice, analytics, canned-responses, agent-assist, wallboard, chat, queues, dispositions, contacts, internal-chat, internal-calling, numbers, sms, sms-templates, scheduled-sms, recordings, coaching, workflows, knowledge, qm');
 
   app.use(errorHandler);
 

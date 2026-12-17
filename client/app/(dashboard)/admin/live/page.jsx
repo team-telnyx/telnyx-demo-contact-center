@@ -60,6 +60,7 @@ function AgentCard({ agent, supervisorState, onMonitor, onWhisper, onBarge, isAc
   const supervisorModeConfig = supervisorMode ? SUPERVISOR_MODE_CONFIG[supervisorMode] : null;
 
   const initials = `${agent.firstName?.[0] || ''}${agent.lastName?.[0] || ''}`;
+  const agentSkills = Array.isArray(agent.skills) ? agent.skills : [];
 
   return (
     <div className={`relative rounded-card border transition-all duration-200 ${
@@ -103,6 +104,24 @@ function AgentCard({ agent, supervisorState, onMonitor, onWhisper, onBarge, isAc
             {agent.assignedQueue || 'No Queue'}
           </span>
         </div>
+
+        {/* Skill badges */}
+        {agentSkills.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-1">
+            {agentSkills.map((skill) => (
+              <span
+                key={skill.name}
+                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-purple-50 dark:bg-purple-900/30 border border-purple-200 dark:border-purple-700 text-purple-700 dark:text-purple-300"
+              >
+                <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z" />
+                </svg>
+                {skill.name}
+                <span className="text-[9px] opacity-60 tnum">L{skill.level}</span>
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Call info */}
         {isOnCall ? (

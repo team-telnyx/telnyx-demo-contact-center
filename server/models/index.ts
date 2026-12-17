@@ -32,6 +32,9 @@ import FormTemplate from './FormTemplate.js';
 import FormApproval from './FormApproval.js';
 import { SmsTemplate } from './SmsTemplate.js';
 import { ScheduledSms } from './ScheduledSms.js';
+import { KnowledgeArticle } from './KnowledgeArticle.js';
+import { QmForm } from './QmForm.js';
+import { QmEvaluation } from './QmEvaluation.js';
 
 export function initModels(sequelize: Sequelize) {
   const models = {
@@ -68,6 +71,9 @@ export function initModels(sequelize: Sequelize) {
     FormApproval: FormApproval(sequelize),
     SmsTemplate: SmsTemplate(sequelize),
     ScheduledSms: ScheduledSms(sequelize),
+    KnowledgeArticle: KnowledgeArticle(sequelize),
+    QmForm: QmForm(sequelize),
+    QmEvaluation: QmEvaluation(sequelize),
   };
 
   // ── Associations ──
@@ -208,6 +214,22 @@ export function initModels(sequelize: Sequelize) {
   models.Conversation.hasMany(models.ScheduledSms, { foreignKey: 'conversationId', as: 'scheduledSms' });
   models.ScheduledSms.belongsTo(models.Agent, { foreignKey: 'agentId', as: 'agent' });
   models.Agent.hasMany(models.ScheduledSms, { foreignKey: 'agentId', as: 'scheduledSms' });
+
+  // KnowledgeArticle → User (author)
+  models.KnowledgeArticle.belongsTo(models.User, { foreignKey: 'authorId', as: 'author' });
+  models.User.hasMany(models.KnowledgeArticle, { foreignKey: 'authorId', as: 'knowledgeArticles' });
+
+  // QmForm 1:N QmEvaluation
+  models.QmForm.hasMany(models.QmEvaluation, { foreignKey: 'formId', as: 'evaluations' });
+  models.QmEvaluation.belongsTo(models.QmForm, { foreignKey: 'formId', as: 'form' });
+
+  // QmEvaluation → Agent, User (evaluator), Call (optional)
+  models.QmEvaluation.belongsTo(models.Agent, { foreignKey: 'agentId', as: 'agent' });
+  models.Agent.hasMany(models.QmEvaluation, { foreignKey: 'agentId', as: 'qmEvaluations' });
+  models.QmEvaluation.belongsTo(models.User, { foreignKey: 'evaluatorId', as: 'evaluator' });
+  models.User.hasMany(models.QmEvaluation, { foreignKey: 'evaluatorId', as: 'qmEvaluations' });
+  models.QmEvaluation.belongsTo(models.Call, { foreignKey: 'callId', as: 'call' });
+  models.Call.hasMany(models.QmEvaluation, { foreignKey: 'callId', as: 'qmEvaluations' });
 
   (models as any).sequelize = sequelize;
   return models;

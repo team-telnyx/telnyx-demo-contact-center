@@ -157,6 +157,34 @@ export function createAgentsRouter(models: any) {
     }
   });
 
+  // ── PATCH /api/agents/:id/skills ──────────────────────────────────────
+  // Update an agent's skills array [{ name, level(1-5) }]
+  router.patch('/:id/skills', requireRole('admin', 'supervisor'), async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const skillsSchema = z.object({
+        skills: z.array(
+          z.object({
+            name: z.string().min(1).max(50),
+            level: z.number().int().min(1).max(5),
+          })
+        ),
+      });
+      const { skills } = skillsSchema.parse(req.body);
+
+      const agent = await models.Agent.findByPk((req.params as any).id, {
+        include: [{ model: models.User, as: 'user', attributes: ['id', 'username', 'displayName', 'role'] }],
+      });
+      if (!agent) return res.status(404).json({ error: 'Agent not found' });
+
+      await agent.update({ skills });
+      logger.info({ agentId: agent.id, skillsCount: skills.length }, 'Agent skills updated');
+      res.json(agent);
+    } catch (err) {
+      if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues });
+      next(err);
+    }
+  });
+
   // Delete agent (admin/supervisor only)
   router.delete('/:id', requireRole('admin', 'supervisor'), async (req: Request, res: Response, next: NextFunction) => {
     try {

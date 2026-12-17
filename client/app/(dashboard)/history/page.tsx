@@ -39,6 +39,7 @@ import {
   User,
   Calendar,
   Zap,
+  Sparkles,
 } from 'lucide-react';
 import api from '../../../lib/api';
 
@@ -1231,6 +1232,7 @@ export default function HistoryPage() {
                   const displayFrom = r.contact?.name || r.from || '—';
                   const notesStatus = r.caseNotesStatus ?? 'pending';
                   const notesMeta = CASE_NOTES_STATUS_LABELS[notesStatus] ?? CASE_NOTES_STATUS_LABELS.pending;
+                  const hasSummary = r.callAnalysis?.status === 'complete' && r.callAnalysis?.summary;
                   return (
                     <motion.tr
                       key={r.id}
@@ -1255,7 +1257,14 @@ export default function HistoryPage() {
                       </td>
                       <td className="px-4 py-3 text-tx-ts">
                         <div className="flex flex-col">
-                          <span className="font-medium text-tx-tp text-xs">{displayFrom}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-tx-tp text-xs">{displayFrom}</span>
+                            {hasSummary && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-tx-citron/10 border border-tx-citron/20 text-tx-citron text-[9px] font-semibold uppercase tracking-wider" title="AI summary available">
+                                <Sparkles className="w-2.5 h-2.5" /> AI
+                              </span>
+                            )}
+                          </div>
                           {r.contact?.name && <span className="text-[10px] text-tx-tt font-mono">{r.from}</span>}
                         </div>
                       </td>

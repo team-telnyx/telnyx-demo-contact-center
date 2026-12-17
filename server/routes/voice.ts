@@ -9,6 +9,10 @@ import {
   emitAgentStatusUpdate,
   emitMonitorStarted,
   emitBargeStarted,
+  emitCallbackCreated,
+  emitCallbackUpdated,
+  emitCallbackCancelled,
+  emitCallbackDialled,
 } from '../services/socket.js';
 import { requireRole } from '../middleware/auth.js';
 
@@ -485,6 +489,7 @@ export function createVoiceRouter(models: any) {
           sipPassword: env.TELNYX_SIP_PASSWORD,
           sipConnectionId: env.TELNYX_SIP_CONNECTION_ID,
           appConnectionId: env.TELNYX_APP_CONNECTION_ID,
+          defaultCallerId: env.TELNYX_DEFAULT_CALLER_ID,
         });
       }
 
@@ -494,6 +499,7 @@ export function createVoiceRouter(models: any) {
         sipUsername: env.TELNYX_SIP_USERNAME,
         sipPassword: env.TELNYX_SIP_PASSWORD,
         sipConnectionId: env.TELNYX_SIP_CONNECTION_ID,
+        defaultCallerId: env.TELNYX_DEFAULT_CALLER_ID,
       });
     } catch (err) {
       next(err);
@@ -631,8 +637,40 @@ export function createVoiceRouter(models: any) {
         agentId: req.body.agentId || null,
       });
 
+      emitCallbackDialled(cb.get({ plain: true }));
       res.json({ success: true, callId: call.id, callbackId: cb.id, callControlId: callResource.call_control_id });
     } catch (err) { next(err); }
+  });
+
+  // ── Create callback from IVR (in-queue caller presses 1) ──────────────
+  router.post('/callbacks', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const schema = z.object({
+        phoneNumber: z.string().min(1),
+        callerName: z.string().optional(),
+        queueName: z.string().optional(),
+        callId: z.string().optional(),
+      });
+      const { phoneNumber, callerName, queueName, callId } = schema.parse(req.body);
+
+      const cb = await models.Callback.create({
+        phoneNumber,
+        callerName: callerName || null,
+        queueName: queueName || null,
+        requestedAt: new Date(),
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 3,
+      });
+
+      logger.info({ callbackId: cb.id, phoneNumber, queueName, callId }, 'Callback created from IVR');
+      emitCallbackCreated(cb.get({ plain: true }));
+
+      res.status(201).json(cb);
+    } catch (err) {
+      if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues });
+      next(err);
+    }
   });
 
   router.patch('/callbacks/:id', async (req: Request, res: Response, next: NextFunction) => {
@@ -645,7 +683,10 @@ export function createVoiceRouter(models: any) {
         if (req.body[key] !== undefined) updates[key] = req.body[key];
       }
       if (updates.status === 'completed') updates.completedAt = new Date();
+      if (updates.status === 'cancelled') emitCallbackCancelled(cb.get({ plain: true }));
       await cb.update(updates);
+      const updated = cb.get({ plain: true });
+      emitCallbackUpdated(updated);
       res.json(cb);
     } catch (err) { next(err); }
   });

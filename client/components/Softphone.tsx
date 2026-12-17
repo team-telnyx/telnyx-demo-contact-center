@@ -304,6 +304,7 @@ function ErrorPanel({ message, onDismiss, onRetry }: { message: string; onDismis
 export default function Softphone({ sipConfig, onCallStateChange, onIncomingCall, onCallStart, onCallEnd, compact = false, isInternal = false }: { sipConfig?: any; onCallStateChange?: (state: string) => void; onIncomingCall?: (call: any) => void; onCallStart?: (call: any) => void; onCallEnd?: (call: any) => void; compact?: boolean; isInternal?: boolean }) {
   const clientRef = useRef(null);
   const currentCallRef = useRef(null);
+  const remoteAudioRef = useRef(null);
   const [callState, setCallState] = useState<string>('idle');
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isOnHold, setIsOnHold] = useState<boolean>(false);
@@ -405,6 +406,11 @@ export default function Softphone({ sipConfig, onCallStateChange, onIncomingCall
           }
           case 'active': {
             stopRingtone();
+            // Attach remote audio stream so we can hear the other party
+            if (call?.remoteStream && remoteAudioRef.current) {
+              remoteAudioRef.current.srcObject = call.remoteStream;
+              remoteAudioRef.current.play().catch((e) => console.warn('[softphone] Failed to play remote audio:', e));
+            }
             setCallState('active');
             setIsMuted(false);
             setIsOnHold(false);
@@ -427,6 +433,10 @@ export default function Softphone({ sipConfig, onCallStateChange, onIncomingCall
           case 'hangup':
           case 'destroy': {
             stopRingtone();
+            // Detach remote audio
+            if (remoteAudioRef.current) {
+              remoteAudioRef.current.srcObject = null;
+            }
             setCallState('ended');
             setIsMuted(false);
             setIsOnHold(false);
@@ -512,6 +522,7 @@ export default function Softphone({ sipConfig, onCallStateChange, onIncomingCall
     const call = clientRef.current.newCall({
       destinationNumber: dialNumber,
       callerName: sipConfig?.sipUsername || 'Agent',
+      ...(sipConfig?.defaultCallerId ? { callerNumber: sipConfig.defaultCallerId } : {}),
     });
     currentCallRef.current = call;
     setCallState('ringing');
@@ -654,6 +665,7 @@ export default function Softphone({ sipConfig, onCallStateChange, onIncomingCall
   };
 
   return (
+    <>
     <div className={`relative flex flex-col ${compact ? "" : "h-full"}`}>
       <AnimatePresence mode="wait">
         {/* ── IDLE: Dial Pad ────────────────────────────────── */}
@@ -1001,5 +1013,8 @@ export default function Softphone({ sipConfig, onCallStateChange, onIncomingCall
         )}
       </AnimatePresence>
     </div>
+    {/* Hidden audio element for remote party audio */}
+    <audio ref={remoteAudioRef} autoPlay className="hidden" />
+    </>
   );
 }

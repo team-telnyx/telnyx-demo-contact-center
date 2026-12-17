@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Headset } from 'lucide-react';
 
+
 const STATS = [
   { label: 'Call Control', value: 'WebRTC', icon: '📞' },
   { label: 'Speech-to-Text', value: 'Live', icon: '⚡' },
@@ -214,6 +215,9 @@ export default function HomePage() {
       <footer className="relative z-10 border-t border-tx-bsubtle py-8 text-center text-[13px] text-tx-tt">
         <p>Built with ❤️ by Telnyx · <a href="https://telnyx.com" className="text-tx-green hover:text-tx-green-hi transition">telnyx.com</a></p>
       </footer>
+
+      {/* Live chat demo widget — available to all visitors without login */}
+
     </div>
   );
 }

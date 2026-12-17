@@ -66,3 +66,32 @@ export function closeAllTranscriptions() {
   activeTranscriptions.clear();
   logger.info('All transcription state cleared');
 }
+
+/**
+ * Persist the in-memory transcript for a call to the Transcript model.
+ * Returns the saved transcript record, or null if no transcript existed.
+ */
+export async function persistTranscript(callControlId: string, callId: string, models: any) {
+  const state = activeTranscriptions.get(callControlId);
+  if (!state || (!state.finalTranscript && state.segments.length === 0)) {
+    logger.info({ callControlId }, 'No transcript to persist');
+    return null;
+  }
+
+  try {
+    const [transcript, created] = await models.Transcript.upsert({
+      callId,
+      fullText: state.finalTranscript,
+      segments: state.segments,
+    });
+
+    logger.info(
+      { callControlId, callId, segmentCount: state.segments.length, textLength: state.finalTranscript.length, created },
+      'Transcript persisted to database',
+    );
+    return transcript;
+  } catch (err: any) {
+    logger.error({ err, callControlId, callId }, 'Failed to persist transcript to database');
+    return null;
+  }
+}

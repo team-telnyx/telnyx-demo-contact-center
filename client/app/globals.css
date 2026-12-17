@@ -428,3 +428,56 @@ aside::-webkit-scrollbar-thumb:hover,
 nav, aside, [class*="sidebar"], [class*="navigation"] {
   scrollbar-width: thin;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   tx-* Design System Utilities
+   These complement the tx-* Tailwind tokens with effects that can't
+   be expressed as plain utilities (gradients, backdrop-filter, etc.)
+   ═══════════════════════════════════════════════════════════════════ */
+
+@layer utilities {
+  /* Primary brand gradient — used on buttons, logo bg, headers */
+  .gradient-primary {
+    background: linear-gradient(135deg, #00C08B 0%, #00a677 100%);
+  }
+
+  /* Glass-morphism card — used by ChatWidget panel and similar */
+  .glass-card {
+    background: rgba(22, 29, 25, 0.85);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .glass-card-light {
+    background: rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  /* ── Floating particle animation ── */
+  .particle-float {
+    will-change: transform, opacity;
+  }
+
+  /* ── Live indicator dot (pulsing) ── */
+  .live-dot {
+    animation: liveDotPulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes liveDotPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.5; transform: scale(0.85); }
+  }
+
+  /* ── Ease-spring for smooth UI transitions ── */
+  .ease-spring {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* ── Tabular numbers for stat displays ── */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+}

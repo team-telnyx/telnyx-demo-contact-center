@@ -340,6 +340,7 @@ function StatPill({ icon: Icon, label, value, accent = 'indigo' }) {
 
 export default function QueuesPage() {
   const [queues, setQueues] = useState<any[]>([]);
+  const [agents, setAgents] = useState<any[]>([]);
   const [stats, setStats] = useState<Record<string, any>>({});
   const [peakDepths, setPeakDepths] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -373,6 +374,19 @@ export default function QueuesPage() {
 
   useEffect(() => { fetchQueues(); }, [fetchQueues]);
   useEffect(() => { if (queues.length) fetchStats(queues); }, [queues, fetchStats]);
+
+  // Fetch agents to determine skill matching
+  useEffect(() => {
+    async function fetchAgents() {
+      try {
+        const data = await api.get('/agents');
+        setAgents(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Failed to fetch agents', err);
+      }
+    }
+    fetchAgents();
+  }, []);
 
   // Track peak depths from stats
   useEffect(() => {
@@ -615,17 +629,46 @@ export default function QueuesPage() {
                   </div>
                 </div>
 
-                {(q.required_XqSkls?.length ?? 0) > 0 && (
-                  <div className="px-4 pb-3 flex flex-wrap gap-1">
-                    {q.requiredSkills.map((s) => (
-                      <span key={s.name} className="inline-flex items-center gap-1 text-[10px] bg-tx-green/10 border border-tx-citron/20 text-tx-citron px-1.5 py-0.5 rounded-md">
-                        <Sparkles className="w-2.5 h-2.5" />
-                        {s.name}
-                        <span className="text-tx-citron/70 text-[9px] tnum">L{s.level}</span>
+                {/* Qualifying agents count — show for all queues */}
+                {(() => {
+                  const reqSkills = q.requiredSkills || [];
+                  const qualifyingAgents = agents.filter((a) => {
+                    if (!a.active && a.active !== undefined) return false;
+                    if (a.queues && a.queues.length > 0 && !a.queues.includes(q.name)) return false;
+                    const agentSkills = Array.isArray(a.skills) ? a.skills : [];
+                    return reqSkills.every((req) => {
+                      const match = agentSkills.find((s) => s.name === req.name);
+                      return match && Number(match.level) >= Number(req.level || 1);
+                    });
+                  });
+                  const onlineQualifying = qualifyingAgents.filter((a) => a.status === 'online');
+                  return (
+                    <div className="px-4 pb-2 flex items-center gap-2 text-[10px]">
+                      {(q.requiredSkills?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1 mb-2">
+                          {q.requiredSkills.map((s) => (
+                            <span key={s.name} className="inline-flex items-center gap-1 text-[10px] bg-tx-green/10 border border-tx-citron/20 text-tx-citron px-1.5 py-0.5 rounded-md">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              {s.name}
+                              <span className="text-tx-citron/70 text-[9px] tnum">L{s.level}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      <span className="inline-flex items-center gap-1 text-tx-green">
+                        <ShieldCheck className="w-2.5 h-2.5" />
+                        <span className="font-semibold tnum">{qualifyingAgents.length}</span>
+                        <span className="text-tx-ts">qualified</span>
                       </span>
-                    ))}
-                  </div>
-                )}
+                      <span className="text-tx-tt">·</span>
+                      <span className="inline-flex items-center gap-1 text-tx-green">
+                        <span className="w-1.5 h-1.5 rounded-full bg-tx-green" />
+                        <span className="font-semibold tnum">{onlineQualifying.length}</span>
+                        <span className="text-tx-ts">online now</span>
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 <div className="px-4 py-2 border-t border-tx-bdefault bg-tx-s2 flex items-center justify-between text-[10px] text-tx-ts">
                   <span className="flex items-center gap-1">

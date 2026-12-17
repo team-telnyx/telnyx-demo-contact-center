@@ -99,7 +99,8 @@ export async function initSocketIO(httpServer: any) {
       } catch (err) { logger.error({ err }, 'Error handling call:hangup'); }
     });
 
-    socket.on('chat:join', async (conversationId: string) => {
+    socket.on('chat:join', async (data: any) => {
+      const conversationId = typeof data === 'string' ? data : data?.conversationId;
       if (!conversationId) return;
       try {
         if (!_models) { socket.join(`conversation:${conversationId}`); return; }
@@ -188,3 +189,9 @@ export function emitWorkflowToggled(socketIo: any, workflow: any) { socketIo?.to
 export function emitDebugWebhook(socketIo: any, webhookEntry: any) { socketIo?.to('supervisors').emit('debug:webhook', webhookEntry); }
 export function emitFormSubmitted(socketIo: any, formData: any) { socketIo?.to('supervisors').emit('form:submitted', formData); }
 export function emitFormUpdated(socketIo: any, formId: string, updateData: any) { socketIo?.to(`form:${formId}`).emit('form:updated', updateData); }
+
+// ── Callback events ──────────────────────────────────────────────────────
+export function emitCallbackCreated(callback: any) { io?.to('supervisors').emit('callback:created', callback); io?.to('agents').emit('callback:created', callback); }
+export function emitCallbackUpdated(callback: any) { io?.to('supervisors').emit('callback:updated', callback); io?.to('agents').emit('callback:updated', callback); }
+export function emitCallbackDialled(callback: any) { io?.to('supervisors').emit('callback:dialled', callback); }
+export function emitCallbackCancelled(callback: any) { io?.to('supervisors').emit('callback:cancelled', callback); io?.to('agents').emit('callback:cancelled', callback); }
